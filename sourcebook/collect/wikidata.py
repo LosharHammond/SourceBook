@@ -39,7 +39,7 @@ def build_query(country: str, keywords: list[str]) -> str:
 def parse(data: dict[str, Any]) -> list[dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for b in data.get("results", {}).get("bindings", []):
-        url = b["item"]["value"]
+        url = b["item"]["value"].replace("http://www.wikidata.org/", "https://www.wikidata.org/")
         name = b.get("itemLabel", {}).get("value", "")
         if not name or re.fullmatch(r"Q\d+", name):
             continue

@@ -6,7 +6,7 @@ A search displays saved results immediately, then the page POSTs independently t
 - `/search/source/{slug}/wikidata`: Wikidata SPARQL (CC0).
 - `/search/source/{slug}/gleif`: GLEIF legal-entity register (CC0).
 
-Each request requires the session CSRF token, has an IP rate limit and a 50-second provider deadline. Successful source results are shared for five minutes; failures are not cached as empty successes. Source progress is shown separately. Matching names and website domains are merged with existing records and every fact retains its original source. Existing checked descriptions are preserved. Website enrichment runs afterward and reuses fresh provider candidates instead of immediately repeating their searches.
+Each request requires the session CSRF token, has an IP rate limit and a 50-second provider deadline (110 seconds for the slower public map service). Successful source results are shared for five minutes; failures are not cached as empty successes. Source progress is shown separately. Matching names and website domains are merged with existing records and every fact retains its original source. Existing checked descriptions are preserved. Website enrichment runs afterward and reuses fresh provider candidates instead of immediately repeating their searches.
 
 Google ratings/reviews are not enabled or scraped. The current deployment uses free open sources. Brave web search remains optional (`BRAVE_API_KEY`); it is not currently configured. This is federated business lookup, not an index of every website on the internet. Free sources can be incomplete or temporarily unavailable; a zero count is not proof that no businesses exist.
 

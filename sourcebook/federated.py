@@ -39,14 +39,14 @@ def save_results(db: DB, slug: str, rows: list[dict]) -> int:
     with db.conn() as conn:
         old = conn.execute("SELECT name,slug,website FROM entities WHERE dataset=? AND hidden=0",(slug,)).fetchall()
     by_domain = {_domain(r["website"]): r for r in old if r["website"]}
-    by_name = {name_key(r["name"]):r for r in old}
+    by_name = {name_key(r["name"]).replace("-", ""):r for r in old}
     now = time.time()
     entities, facts = [], []
     for row in candidates[:200]:
         if not row.get("name") or not str(row.get("source_url", "")).startswith("https://"):
             continue
         name = row["name"][:200]
-        match = by_domain.get(_domain(row.get("website", ""))) or by_name.get(name_key(name))
+        match = by_domain.get(_domain(row.get("website", ""))) or by_name.get(name_key(name).replace("-", ""))
         eslug = match["slug"] if match else slugify(name)
         eid = slug+":"+eslug
         kind = row.get("kind", "")

@@ -69,7 +69,7 @@ def parse(data: dict[str, Any]) -> list[dict[str, Any]]:
 async def fetch(country: str, selectors: list[str], name_regex: str | None, place: dict | None = None) -> list[dict[str, Any]]:
     query = build_query(country, selectors, name_regex, limit=int(os.environ.get("SOURCEBOOK_OSM_LIMIT", "400")), place=place)
     error = None
-    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=50, follow_redirects=True) as c:
+    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=95, follow_redirects=True) as c:
         for endpoint in MIRRORS:
             try:
                 r = await c.get(endpoint, params={"data": query})

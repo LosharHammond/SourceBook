@@ -293,6 +293,7 @@ def test_wikidata_gleif_websearch_parsers():
          "hqLabel": {"value": "Abidjan"}, "industryLabel": {"value": "cocoa industry"}},
         {"item": {"value": "http://www.wikidata.org/entity/Q2"}, "itemLabel": {"value": "Q2"}}]}})
     assert len(rows) == 1 and rows[0]["contacts"]["website"] == "https://cargill.test" and rows[0]["city"] == "Abidjan"
+    assert rows[0]["source_url"] == "https://www.wikidata.org/entity/Q1"
     g = gleif.parse({"data": [{"id": "LEI1", "attributes": {"lei": "LEI1", "entity": {"legalName": {"name": "IVORY COCOA PRODUCTS"}, "status": "ACTIVE",
                      "legalAddress": {"addressLines": ["ZONE PORTUAIRE"], "city": "SAN PEDRO", "country": "CI"}}}},
                               {"id": "LEI2", "attributes": {"lei": "LEI2", "entity": {"legalName": {"name": "OLD CO"}, "status": "INACTIVE"}}}]})

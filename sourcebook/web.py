@@ -313,14 +313,14 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         if not live_limit.allow(auth.client_ip(request)):
             return JSONResponse({"status":"limited","message":"Live search limit reached. Saved results are still available."},status_code=429)
         # Fresh provider data can be shared across searches; failures are never cached as empty success.
-        marker = "live_source:"+slug+":"+source
+        marker = "live_source:v2:"+slug+":"+source
         last = float(db.meta(marker,"0"))
         if time.time()-last < 300:
             return JSONResponse({"source":source,"label":federated.PROVIDERS[source],"status":"recent","count":None})
         definition = definition_for(db,slug)
         try:
             import asyncio
-            rows = await asyncio.wait_for(federated.fetch_source(source,definition),timeout=50)
+            rows = await asyncio.wait_for(federated.fetch_source(source,definition),timeout=110 if source == "osm" else 50)
             count = federated.save_results(db,slug,rows)
             db.set_meta(marker,str(time.time()))
             db.set_meta("live_enrich:"+slug,str(time.time()))

@@ -178,7 +178,7 @@
       const name = label.textContent.split(":")[0];
       label.textContent = name + ": searching…";
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 65000);
+      const timeout = setTimeout(() => controller.abort(), source === "osm" ? 125000 : 65000);
       try {
         const response = await fetch(`/search/source/${box.dataset.slug}/${source}`, { method:"POST", body:new URLSearchParams({csrf:box.dataset.csrf}), signal:controller.signal });
         const result = await response.json();
