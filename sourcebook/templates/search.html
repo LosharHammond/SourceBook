@@ -182,7 +182,7 @@
       try {
         const response = await fetch(`/search/source/${box.dataset.slug}/${source}`, { method:"POST", body:new URLSearchParams({csrf:box.dataset.csrf}), signal:controller.signal });
         const result = await response.json();
-        label.textContent = name + ": " + (result.status === "done" ? result.count + " matches checked" : result.status === "recent" ? "recent results included" : result.status === "limited" ? "limit reached" : "temporarily unavailable");
+        label.textContent = name + ": " + (result.status === "done" ? result.count + " matches found" : result.status === "recent" ? "recent results included" : result.status === "limited" ? "limit reached" : "temporarily unavailable");
       } catch { label.textContent = name + ": temporarily unavailable"; }
       finally { clearTimeout(timeout); }
     }));

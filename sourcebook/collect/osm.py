@@ -19,7 +19,7 @@ def build_query(country: str, selectors: list[str], name_regex: str | None, limi
     parts = []
     for sel in selectors:
         parts.append(f"nwr{sel}(area.a);")
-    if name_regex:
+    if name_regex and not selectors:
         for base in ('["office"]', '["shop"]', '["industrial"]', '["craft"]', '["amenity"]', '["healthcare"]', '["tourism"]', '["man_made"="works"]'):
             parts.append(f'nwr{base}["name"~"{name_regex}",i](area.a);')
     if place and place.get("area_id"):

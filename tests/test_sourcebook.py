@@ -287,7 +287,7 @@ def test_private_addresses_are_never_read():
 def test_wikidata_gleif_websearch_parsers():
     from sourcebook.collect import gleif, websearch, wikidata
     q = wikidata.build_query("CI", ["cocoa", 'x"; DROP'])
-    assert '"CI"' in q and 'mwapi:search "cocoa"' in q and "DROP" in q and '";' not in q.split("DROP")[0][-3:]
+    assert '"CI"' in q and 'CONTAINS(LCASE(?itemLabel), "cocoa")' in q and "x drop" in q and 'x";' not in q
     rows = wikidata.parse({"results": {"bindings": [
         {"item": {"value": "http://www.wikidata.org/entity/Q1"}, "itemLabel": {"value": "Cargill Cocoa CI"}, "website": {"value": "https://cargill.test"},
          "hqLabel": {"value": "Abidjan"}, "industryLabel": {"value": "cocoa industry"}},

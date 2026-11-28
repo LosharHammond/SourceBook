@@ -17,27 +17,23 @@ def _safe(term: str) -> str:
 
 
 def build_query(country: str, keywords: list[str]) -> str:
-    terms = [t for t in (_safe(k) for k in keywords[:6]) if len(t) >= 3]
-    searches = "\n  UNION\n".join(
-        f'  {{ SERVICE wikibase:mwapi {{ bd:serviceParam wikibase:endpoint "www.wikidata.org"; wikibase:api "EntitySearch"; '
-        f'mwapi:search "{t}"; mwapi:language "en"; mwapi:limit "max". ?item wikibase:apiOutputItem mwapi:item. }} }}' for t in terms)
-    industry = " || ".join(f'CONTAINS(LCASE(?il), "{t.lower()}")' for t in terms)
-    return f"""SELECT DISTINCT ?item ?itemLabel ?website ?phone ?email ?hqLabel ?industryLabel WHERE {{
-  ?c wdt:P297 "{country.upper()}".
-  {{
-{searches}
-  UNION
-  {{ ?item wdt:P17 ?c; wdt:P452 ?industry. ?industry rdfs:label ?il. FILTER(LANG(?il) = "en" && ({industry or 'false'})) }}
-  }}
-  ?item wdt:P17 ?c.
-  FILTER NOT EXISTS {{ ?item wdt:P576 ?dissolved }}
-  OPTIONAL {{ ?item wdt:P856 ?website }}
-  OPTIONAL {{ ?item wdt:P1329 ?phone }}
-  OPTIONAL {{ ?item wdt:P968 ?email }}
-  OPTIONAL {{ ?item wdt:P159 ?hq }}
-  OPTIONAL {{ ?item wdt:P452 ?industry }}
-  SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en,fr,pt,es". }}
-}} LIMIT 400"""
+    # Bind the country first. A federated EntitySearch over the whole world was timing out.
+    terms = [t.lower() for t in (_safe(k) for k in keywords[:6]) if len(t) >= 3]
+    conditions = " || ".join(f'(CONTAINS(LCASE(?itemLabel), "{term}") || CONTAINS(LCASE(COALESCE(?industryLabel,"")), "{term}"))' for term in terms) or "false"
+    safe_country = re.sub("[^A-Z]", "", country.upper())[:2]
+    return f'''SELECT DISTINCT ?item ?itemLabel ?website ?phone ?email ?hqLabel ?industryLabel WHERE {{
+      ?c wdt:P297 "{safe_country}".
+      ?item wdt:P17 ?c; rdfs:label ?itemLabel.
+      FILTER(LANG(?itemLabel) = "en")
+      FILTER NOT EXISTS {{ ?item wdt:P576 ?dissolved }}
+      OPTIONAL {{ ?item wdt:P856 ?website }}
+      OPTIONAL {{ ?item wdt:P452 ?industry. ?industry rdfs:label ?industryLabel. FILTER(LANG(?industryLabel)="en") }}
+      FILTER(BOUND(?website) || BOUND(?industry))
+      FILTER({conditions})
+      OPTIONAL {{ ?item wdt:P1329 ?phone }}
+      OPTIONAL {{ ?item wdt:P968 ?email }}
+      OPTIONAL {{ ?item wdt:P159/rdfs:label ?hqLabel. FILTER(LANG(?hqLabel)="en") }}
+    }} LIMIT 100'''
 
 
 def parse(data: dict[str, Any]) -> list[dict[str, Any]]:
