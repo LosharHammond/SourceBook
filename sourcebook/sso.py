@@ -29,7 +29,7 @@ GOOGLE_ISSUERS = {"https://accounts.google.com", "accounts.google.com"}
 
 # Public values shared by every Kenuxa app (the same ones Kenuxa Accounts' .env.example lists). Override with env vars.
 KENUXA_DEFAULTS = {
-    "KENUXA_ACCOUNTS_URL": "https://kenuxa-accounts.vercel.app",
+    "KENUXA_ACCOUNTS_URL": "https://kenuxaaccounts.vercel.app",
     "KENUXA_SUPABASE_URL": "https://mshhfieupbayynxpowit.supabase.co",
     "KENUXA_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1zaGhmaWV1cGJheXlueHBvd2l0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTEzNzg0NjYsImV4cCI6MjEwNjk1NDQ2Nn0.F5x5I4bJGu6s14dYPf_rW4kwGhYuPkWOj40LtzwAFgk",
     "KENUXA_CLIENT_ID": "sourcebook",
@@ -140,10 +140,10 @@ async def finish(params: dict[str, str], redirect_uri: str, session: dict[str, A
 # ------------------------------------------------------------------ Kenuxa app menu
 _apps_cache: dict[str, Any] = {"at": 0.0, "apps": []}
 FALLBACK_APPS = [
-    {"client_id": "accounts", "name": "Kenuxa Accounts", "home_url": "https://kenuxa-accounts.vercel.app"},
+    {"client_id": "accounts", "name": "Kenuxa Accounts", "home_url": "https://kenuxaaccounts.vercel.app"},
     {"client_id": "bask", "name": "Kenuxa Bask", "home_url": "https://kenuxabask.vercel.app"},
     {"client_id": "heimdall", "name": "Kenuxa Heimdall", "home_url": "https://kenuxa-heimdall.vercel.app"},
-    {"client_id": "sourcebook", "name": "Kenuxa Sourcebook", "home_url": "/"},
+    {"client_id": "sourcebook", "name": "Kenuxa Sourcebook", "home_url": "https://kenuxa-sourcebook.vercel.app"},
 ]
 
 
@@ -161,9 +161,15 @@ def kenuxa_apps() -> list[dict[str, Any]]:
                 apps = r.json()
         except (httpx.HTTPError, ValueError):
             pass
+    # Keep all four canonical apps even when the registry is partial or stale.
+    registry = {a.get("client_id"): a for a in apps if isinstance(a, dict)}
+    built_ins = {a["client_id"] for a in FALLBACK_APPS}
+    apps = [{**registry.get(a["client_id"], {}), **a} for a in FALLBACK_APPS] + [
+        a for a in registry.values() if a.get("client_id") not in built_ins
+        and isinstance(a.get("home_url"), str) and a["home_url"].startswith("https://")]
     out = []
     for a in apps:
-        short = a["name"].replace("Kenuxa ", "") if a["client_id"] != "accounts" else "Account"
+        short = a["name"].replace("Kenuxa ", "") if a["client_id"] != "accounts" else "Accounts"
         out.append({**a, "short": short, "here": a["client_id"] == "sourcebook"})
     _apps_cache.update(at=time.time(), apps=out)
     return out
