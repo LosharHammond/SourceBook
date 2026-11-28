@@ -81,3 +81,12 @@ def test_country_results_keep_location_and_options_when_paginating(tmp_path):
         assert page.status_code==200
         assert 'cafes%20in%20Accra' in page.text or 'cafes+in+Accra' in page.text
         assert 'sort=recent' in page.text and 'online=1' in page.text
+
+
+def test_home_cache_initializes_even_just_after_machine_boot(tmp_path,monkeypatch):
+    from sourcebook import web
+    db=DB(tmp_path/'boot.db');seed(db,6)
+    monkeypatch.setattr(web.time,'monotonic',lambda:1.0)
+    with TestClient(create_app(db,run_jobs=False)) as client:
+        r=client.get('/')
+        assert r.status_code==200 and 'Ghana' in r.text

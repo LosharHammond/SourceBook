@@ -217,7 +217,7 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
     home_cache: dict[str, Any] = {"at": 0.0}
 
     def home(request: Request) -> Response:
-        if time.monotonic() - home_cache["at"] > 120:
+        if "datasets" not in home_cache or time.monotonic() - home_cache["at"] > 120:
             sets=db.home_directory()
             by_country={}
             for d in sets:
