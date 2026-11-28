@@ -166,6 +166,7 @@ def test_software_and_web_development_do_not_match_banks_colleges_or_estate_deve
     db=DB(tmp_path/'intent.db')
     catalog.ingest_places(db,'NG',[
       {'id':'bank','name':'Digital Bank','category':'bank','website':'https://bank.example'},
+      {'id':'finnish-bank','name':'Aito Saastopankki','category':'bank','website':'https://saasto.example'},
       {'id':'college','name':'Institute of Technology','category':'college university','website':'https://college.example'},
       {'id':'estate','name':'Digital Property Developers','category':'real estate service','website':'https://estate.example'},
       {'id':'software','name':'Modern Software Studio','category':'software development','website':'https://software.example'},

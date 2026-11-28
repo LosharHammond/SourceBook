@@ -158,7 +158,7 @@ def pg_tsquery(groups: list[list[str]], mode: str = "and") -> str:
         alts=[]
         for term in group:
             words=re.findall(r"[a-z0-9]+",term)
-            if words: alts.append("("+" <-> ".join(word+(':*' if len(word)>=4 else '') for word in words)+")")
+            if words: alts.append("("+" <-> ".join(word+(':*' if len(word)>=4 and word not in {'saas'} else '') for word in words)+")")
         if alts:parts.append('('+' | '.join(alts)+')')
     return (' & ' if mode=='and' else ' | ').join(parts)
 
@@ -169,6 +169,6 @@ def fts5_query(groups: list[list[str]], mode: str = "and") -> str:
         alts=[]
         for term in group:
             words=re.findall(r"[a-z0-9]+",term)
-            if words:alts.append('"'+' '.join(words)+'"'+('*' if len(words[-1])>=4 else ''))
+            if words:alts.append('"'+' '.join(words)+'"'+('*' if len(words[-1])>=4 and words[-1] not in {'saas'} else ''))
         if alts:parts.append('('+' OR '.join(alts)+')')
     return (' AND ' if mode=='and' else ' OR ').join(parts)
