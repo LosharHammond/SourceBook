@@ -11,7 +11,7 @@ from .collect.gleif import ENDPOINT, parse
 from .db import DB, slugify
 from .pages import countries, country_name
 
-PRIORITY = "GH NG KE ZA CI SN EG MA TZ UG RW ZM US GB IN DE BR AU JP AE CA FR SG NZ MX ID PH PK BD AR CL CO PE KR MY TH VN TR ES IT NL BE CH AT SE NO DK FI IE PT PL CZ GR RO HU IL SA QA BH KW OM JO LB TN DZ CM ET MU NA BW MZ ZW".split()
+PRIORITY = []  # No country receives a geographic preference.
 
 
 def ingest(db: DB, country: str, records: list[dict]) -> int:

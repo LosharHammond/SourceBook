@@ -39,6 +39,9 @@ def main() -> None:
     cat.add_argument("--bootstrap", action="store_true", help="only add the deficit below the initial target")
     pl = sub.add_parser("places", help="add worldwide businesses from Overture Maps Places (needs: pip install duckdb)")
     pl.add_argument("--target", type=int, default=1000, help="how many new businesses to add")
+    pl.add_argument("--coverage", action="store_true", help="fill missing country/sector coverage before growing already well-covered sectors")
+    pl.add_argument("--per-sector", type=int, default=100, help="coverage target per country and sector")
+    pl.add_argument("--max-db-mb", type=int, default=420, help="stop coverage imports before the database storage limit")
     pl.add_argument("--bootstrap", action="store_true", help="only add what is missing below --target businesses in total")
     pl.add_argument("--daily", action="store_true", help="only add what is missing below --target new businesses today")
     pl.add_argument("--pool", default=os.environ.get("OVERTURE_POOL", ".cache/overture-pool.parquet"))
@@ -81,6 +84,15 @@ def main() -> None:
         from .collect.overture import build_pool
         from .discover import today_start
         pool = Path(a.pool)
+        if a.coverage:
+            from .coverage import grow as grow_coverage,counts,publish_report
+            meta=__import__('sourcebook.collect.overture',fromlist=['pool_metadata']).pool_metadata(pool)
+            if not pool.exists() or meta.get('version')!=2 or _t.time()-pool.stat().st_mtime>35*86400:
+                publish_report(db,counts(db),{},'preparing',a.per_sector,reason='preparing_source',max_db_mb=a.max_db_mb)
+                build_pool(pool,source=a.source,per_sector=a.per_sector)
+            result=grow_coverage(db,pool,target=a.target,per_sector=a.per_sector,seconds=a.minutes*60,max_db_mb=a.max_db_mb)
+            print({k:result[k] for k in ('new','reason','database_mb')})
+            return
         target = a.target - (db.entity_count() if a.bootstrap else db.new_entities_since(today_start()) if a.daily else 0)
         if target <= 0:
             print("Target already reached; nothing to add.")

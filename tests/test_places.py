@@ -47,3 +47,37 @@ def test_pool_and_growth(tmp_path):
 def test_quotas_spread_and_cap():
     q = overture.quotas({"US": 4000, "GH": 400, "TV": 3}, {"GH": 399}, 1000)
     assert sum(q.values()) == 1000 and q["GH"] == 1 and q["TV"] == 3 and q["US"] == 996
+
+
+def test_sector_pool_fills_every_available_country_sector_and_reports_shortages(tmp_path):
+    from sourcebook import coverage
+    from starlette.testclient import TestClient
+    from sourcebook.web import create_app
+    src=tmp_path/'sectors-release.parquet';make_release(src)
+    pool=tmp_path/'sector-pool.parquet'
+    meta=overture.build_pool(pool,source=str(src),per_sector=5,log=lambda *a,**kw:None)
+    assert meta['version']==2 and meta['rows']==30
+    assert len(overture.sector_counts(pool))==6
+    db=DB(tmp_path/'sector.db')
+    result=coverage.grow(db,pool,target=100,per_sector=5,max_db_mb=0,log=lambda *a,**kw:None)
+    assert result['new']==30
+    for cc in ['GH','KE','US']:
+        row=next(r for r in result['countries'] if r['code']==cc)
+        assert row['sectors']['banks']['count']==5 and row['sectors']['pharmacies']['count']==5
+        assert row['sectors']['software']['count']==0
+    assert result['reason']=='source_shortage'
+    again=coverage.grow(db,pool,target=100,per_sector=5,max_db_mb=0,log=lambda *a,**kw:None)
+    assert again['new']==0 and db.entity_count()==30
+    with TestClient(create_app(db,run_jobs=False)) as client:
+        page=client.get('/coverage?in=KE')
+        assert page.status_code==200 and 'Kenya' in page.text and 'No more matches' in page.text
+        assert client.get('/coverage').status_code==200
+
+
+def test_coverage_stops_at_configured_storage_budget(tmp_path):
+    from sourcebook import coverage
+    src=tmp_path/'limit-release.parquet';make_release(src)
+    pool=tmp_path/'limit-pool.parquet';overture.build_pool(pool,source=str(src),per_sector=5,log=lambda *a,**kw:None)
+    db=DB(tmp_path/'limit.db')
+    report=coverage.grow(db,pool,target=100,per_sector=5,max_db_mb=0.001,log=lambda *a,**kw:None)
+    assert report['limited'] and report['new']==0 and report['reason']=='storage_limit'

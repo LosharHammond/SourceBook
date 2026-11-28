@@ -108,14 +108,13 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
     signin_limit, signup_limit, correction_limit = auth.RateLimit(10, 600), auth.RateLimit(5, 3600), auth.RateLimit(20, 3600)
     live_limit = auth.RateLimit(60, 3600)
     discovery_limit = auth.RateLimit(int(os.environ.get("SOURCEBOOK_SEARCHES_PER_HOUR", "8")), 3600)
-    default_country = os.environ.get("SOURCEBOOK_DEFAULT_COUNTRY", "GH").upper()
 
     # ------------------------------------------------------------------ helpers
     def render(name: str, request: Request, status: int = 200, **ctx: Any) -> HTMLResponse:
         user = auth.current_user(request)
         html = env.get_template(name).render(request=request, base=site_url(request), user=user, csrf=auth.csrf_token(request),
                                              path=request.url.path, **ctx)
-        return HTMLResponse(html, status_code=status)
+        return HTMLResponse(html, status_code=status, headers={"Cache-Control":"private, no-store", "Vary":"X-Vercel-IP-Country"})
 
     def message(request: Request, status: int, title: str, text: str) -> HTMLResponse:
         return render("message.html", request, status, title=title, message=text)
@@ -232,11 +231,20 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         c=home_cache
         return render('home.html',request,datasets=c['datasets'],recent=c['recent'],total=c['total'],today=c['today'],country_count=len(c['datasets']))
 
+    def coverage_page(request: Request) -> Response:
+        report=json.loads(db.meta('business_coverage','{}'))
+        code=request.query_params.get('in','').upper()
+        selected=next((row for row in report.get('countries',[]) if row['code']==code),None)
+        return render('coverage.html',request,report=report,selected=selected,code=code,country_name=country_name)
+
     def search(request: Request) -> Response:
         """Only saved data on the critical path. Remote discovery starts after the page is visible."""
         q=request.query_params.get('q','').strip()[:200]
-        picked=request.query_params.get('in','').upper()
-        picked=picked if picked in dict(countries()) else ''
+        raw_country=request.query_params.get('in','').upper()
+        worldwide=raw_country=='WORLD'
+        picked=raw_country if raw_country in dict(countries()) else ''
+        geo=request.headers.get('x-vercel-ip-country','').upper()
+        preferred_country=geo if geo in dict(countries()) and not picked and not worldwide else ''
         lens=request.query_params.get('lens','mixed');lens=lens if lens in leadmod.LENSES else 'mixed'
         scope='all' if request.query_params.get('scope')=='all' else 'businesses'
         sort=request.query_params.get('sort','relevance');sort=sort if sort in ('relevance','rated','recent') else 'relevance'
@@ -250,14 +258,16 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
             parsed=discover.parse_search(q,None)
             what=parsed['what'] or q
             country=parsed['country'] if parsed['named_country'] else picked
+            if country or parsed['place']: preferred_country=''
             if parsed['named_country']: facet_query=what+(' in '+parsed['place'] if parsed['place'] else '')
-            found=db.search_page(what,country=country or None,page=page,scope=scope,sort=sort,city=parsed['place'] or '',online=online)
-            if page==1 and discover.valid_topic(what):
-                live={'deferred':True,'slug':'','what':what,'country':country or default_country,'place':None,'started':False,'running':False}
+            found=db.search_page(what,country=country or None,page=page,scope=scope,sort=sort,city=parsed['place'] or '',online=online,preferred_country=preferred_country)
+            if page==1 and discover.valid_topic(what) and (country or preferred_country or parsed['place']):
+                live={'deferred':True,'slug':'','what':what,'country':country or preferred_country or '','place':None,'started':False,'running':False}
+            elif page==1: live={'reason':'country','slug':''}
         pages=min(200,max(1,-(-found['total']//found['per_page']))) if found['total'] else 0
         return render('search.html',request,q=q,what=what,found=found,rows=found['rows'],total=found['total'],page=page,pages=pages,
-                      live=live,chosen=picked,country=country,lens=lens,LENSES=leadmod.LENSES,country_name=country_name,
-                      sources=source_list(),monitored=False,scope=scope,sort=sort,online=online,facet_query=facet_query)
+                      live=live,chosen=('world' if worldwide else picked),country=country,lens=lens,LENSES=leadmod.LENSES,country_name=country_name,
+                      sources=source_list(),monitored=False,scope=scope,sort=sort,online=online,facet_query=facet_query,preferred_country=preferred_country)
 
     async def search_start(request: Request) -> Response:
         import asyncio
@@ -266,12 +276,13 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         if not discovery_limit.allow(auth.client_ip(request)): return JSONResponse({'status':'limited'},status_code=429)
         q=str(form.get('q','')).strip()[:200]
         country=str(form.get('in','')).upper()
-        country=country if country in dict(countries()) else default_country
+        country=country if country in dict(countries()) else None
         parsed=discover.parse_search(q,country)
         if not discover.valid_topic(parsed['what']): return JSONResponse({'status':'unclear'})
         # Town resolution is optional enrichment, never a reason to hold up the results page.
         try: parsed=await asyncio.wait_for(discover.resolve(db,q,country),timeout=2.5)
         except Exception: parsed={**parsed,'place_info':None,'slug':None}
+        if not parsed.get('country'): return JSONResponse({'status':'choose_country','reason':'Choose a country for a live lookup. Saved results are worldwide.'})
         user=auth.current_user(request)
         def start():
             with db.session():
@@ -637,7 +648,7 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
     async def app_new(request: Request) -> Response:
         user = auth.current_user(request)
         if request.method == "GET":
-            return render("app_new.html", request, values={"country": "GH"}, errors=[])
+            return render("app_new.html", request, values={"country": ""}, errors=[])
         form = dict(await request.form())
         if user["role"] != "admin" and len(db.datasets(status=None, owner=user["id"])) >= MAX_PAGES_PER_MEMBER:
             return render("app_new.html", request, 400, values=form, errors=[f"You can have up to {MAX_PAGES_PER_MEMBER} pages. Delete one to make another."])
@@ -996,11 +1007,12 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
                 return fn(request)
         return wrapped
 
-    home,search,search_live,dataset,entity,opportunities,api_datasets = [database_page(fn) for fn in
-        (home,search,search_live,dataset,entity,opportunities,api_datasets)]
+    home,search,search_live,dataset,entity,opportunities,api_datasets,coverage_page = [database_page(fn) for fn in
+        (home,search,search_live,dataset,entity,opportunities,api_datasets,coverage_page)]
 
     routes = [
-        Route("/", home), Route("/search", search), Route("/search/live/{slug}", search_live), Route("/search/run/{slug}", search_run, methods=["POST"]),
+        Route("/", home), Route("/coverage", coverage_page),
+        Route("/search", search), Route("/search/live/{slug}", search_live), Route("/search/run/{slug}", search_run, methods=["POST"]),
         Route("/search/source/{slug}/{source}", search_source, methods=["POST"]), Route("/search/start", search_start, methods=["POST"]), Route("/search/export/{slug}.csv", search_export),
         Route("/opportunities", opportunities), Route("/opportunities.csv", opportunities_csv), Route("/api/datasets", api_datasets),
         Route("/signin", signin, methods=["GET", "POST"]), Route("/signup", signup, methods=["GET", "POST"]),

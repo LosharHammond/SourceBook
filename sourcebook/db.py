@@ -569,7 +569,7 @@ class DB:
         return self.search_page(query, country=country, per_page=limit, published_only=published_only, scope="all")["rows"]
 
     def search_page(self, query: str, country: str | None = None, page: int = 1, per_page: int = 25,
-                    published_only: bool = True, scope: str = "businesses", sort: str = "relevance", city: str = "", online: bool = False) -> dict[str, Any]:
+                    published_only: bool = True, scope: str = "businesses", sort: str = "relevance", city: str = "", online: bool = False, preferred_country: str = "") -> dict[str, Any]:
         """Every saved business matching the words, across all pages. Words are singularised and widened with synonyms; all
         words must match, and if nothing does, any word may. Returns rows, total and a per-country breakdown."""
         from .textsearch import concepts, fts5_query, pg_tsquery
@@ -578,7 +578,7 @@ class DB:
         if not groups and not query.strip():
             return empty
         page, per_page = max(1, int(page)), max(1, min(100, int(per_page)))
-        cache_key=(query,country,page,per_page,published_only,scope,sort,city,online)
+        cache_key=(query,country,page,per_page,published_only,scope,sort,city,online,preferred_country)
         cached=self._search_cache.get(cache_key)
         if cached and time.monotonic()-cached[0]<30:
             return deepcopy(cached[1])
@@ -624,7 +624,7 @@ class DB:
                     if mode == "and" and len(groups) > 1:
                         continue
                     return {**empty, "countries": countries}
-                rows = c.execute(
+                select = (
                     "SELECT e.id AS entity, e.dataset, e.slug, e.name, e.city, e.region, e.products, e.description, e.website, e.lat, e.lon,"
                     " e.extra, e.updated_at, d.status AS dataset_status, d.country, d.title AS dataset_title,"
                     " (SELECT value FROM facts f WHERE f.entity=e.id AND f.field='phone' LIMIT 1) AS phone,"
@@ -633,9 +633,24 @@ class DB:
                     " (SELECT AVG(rating) FROM business_reviews r WHERE r.entity=e.id AND r.hidden=0) AS rating,"
                     " (SELECT COUNT(*) FROM business_reviews r WHERE r.entity=e.id AND r.hidden=0) AS reviews,"
                     " (SELECT COALESCE(SUM(value),0) FROM business_votes v WHERE v.entity=e.id) AS score, "
-                    + rank + " AS rank" + base + cwhere +
-                    " ORDER BY "+order+" LIMIT ? OFFSET ?",
-                    [*rank_args, *args, *cargs, query.lower(), *category_args, per_page, (page - 1) * per_page]).fetchall()
+                )
+                if not country and sort == 'relevance' and len(countries)>1:
+                    # Worldwide search interleaves countries. A rich local topic must not fill every result.
+                    window_order=order.replace('d.title','e.dataset_title')
+                    chosen=c.execute("WITH candidates AS MATERIALIZED (SELECT e.id,e.name,e.products,e.website,d.country,d.title AS dataset_title,"+rank+" AS rank"+base+"), "
+                                     "balanced AS (SELECT e.id,e.country,e.rank,e.name,CASE WHEN lower(e.name)=? THEN 0 ELSE 1 END AS exact_match, "
+                                     "ROW_NUMBER() OVER (PARTITION BY e.country ORDER BY "+window_order+") AS country_position FROM candidates e) "
+                                     "SELECT id,rank FROM balanced ORDER BY exact_match,CASE WHEN country=? THEN 0 ELSE 1 END,country_position,rank DESC,country,lower(name) LIMIT ? OFFSET ?",
+                                     [*rank_args,*args,query.lower(),query.lower(),*category_args,preferred_country,per_page,(page-1)*per_page]).fetchall()
+                    ids=[r['id'] for r in chosen]
+                    raw=c.execute(select+"0.0 AS rank FROM entities e JOIN datasets d ON d.slug=e.dataset WHERE e.id IN ("+','.join('?' for _ in ids)+")",ids).fetchall() if ids else []
+                    by_id={r['entity']:dict(r) for r in raw}
+                    rows=[{**by_id[r['id']], 'rank':r['rank']} for r in chosen]
+                else:
+                    local_order=("CASE WHEN d.country=? THEN 0 ELSE 1 END, " if preferred_country and not country else "")+order
+                    location_args=[preferred_country] if preferred_country and not country else []
+                    rows=c.execute(select+rank+" AS rank"+base+cwhere+" ORDER BY "+local_order+" LIMIT ? OFFSET ?",
+                                   [*rank_args,*args,*cargs,*location_args,query.lower(),*category_args,per_page,(page-1)*per_page]).fetchall()
             out = []
             for r in rows:
                 d = dict(r)

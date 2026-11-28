@@ -16,7 +16,7 @@
         <input id="n-what" name="what" required maxlength="80" value="{{ values.what or '' }}" placeholder="Cocoa exporters">
         <p class="hint">Plural, as you'd say it: “Solar installers”, “Fish feed suppliers”.</p></div>
       <div><label for="n-country">Country</label>
-        <select id="n-country" name="country" required>{% for code, name in COUNTRIES %}<option value="{{ code }}" {% if code == values.country %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+        <select id="n-country" name="country" required><option value="">Choose a country</option>{% for code, name in COUNTRIES %}<option value="{{ code }}" {% if code == values.country %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
     </div>
     <label for="n-keywords">Keywords <span class="opt">comma-separated</span></label>
     <input id="n-keywords" name="keywords" value="{{ values.keywords or '' }}" placeholder="cocoa, cacao, export">

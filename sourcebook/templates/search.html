@@ -11,17 +11,18 @@
         <input id="sq" name="q" type="search" value="{{ q }}" placeholder="Business type, name or product — e.g. pharmacies, solar installers" autocomplete="off" required autofocus>
       </div>
       <label class="sr" for="sin">Country</label>
-      <select id="sin" name="in"><option value="">All countries</option>{% for code, name in COUNTRIES %}<option value="{{ code }}" {% if code == chosen %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+      <select id="sin" name="in"><option value="">{{ country_name(preferred_country) ~ " first (near me)" if preferred_country else "Near me first / all countries" }}</option><option value="world" {% if chosen == "world" %}selected{% endif %}>Worldwide (no location priority)</option>{% for code, name in COUNTRIES %}<option value="{{ code }}" {% if code == chosen %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
       <button class="btn primary big">Search</button>
     </form>
     {% if not q %}
-    <div class="try"><span>Popular:</span>{% for t in ["Pharmacies in Ghana", "Restaurants in Lagos", "Software companies Kenya", "Hotels in Accra", "Banks", "Solar installers", "Lawyers in London", "Logistics companies"] %}<a class="chip link" href="/search?q={{ t|urlencode }}">{{ t }}</a>{% endfor %}</div>
+    <div class="try"><span>Popular:</span>{% for t in ["Pharmacies", "Restaurants in Paris", "Software companies in India", "Hotels in Japan", "Banks", "Solar installers", "Lawyers in London", "Logistics companies"] %}<a class="chip link" href="/search?q={{ t|urlencode }}">{{ t }}</a>{% endfor %}</div>
     {% endif %}
   </div>
 </section>
 
 <section class="wrap page">
 {% if q %}
+  {% if preferred_country %}<p class="notice plain">Showing businesses in {{ country_name(preferred_country) }} first, based on your approximate connection location. Other countries remain included. Choose Worldwide to turn this off.</p>{% endif %}
   <div class="results-head">
     <div>
       <h1>{% if total %}{{ "{:,}".format(total) }} {{ "business" if total == 1 else "businesses" }}{% else %}No saved businesses yet{% endif %} <span class="for">for “{{ what or q }}”{% if country %} in {{ country_name(country) }}{% endif %}</span></h1>
@@ -31,7 +32,7 @@
   </div>
   {% if found.countries|length > 1 or country %}
   <nav class="facets" aria-label="Filter by country">
-    <a class="facet{{ ' on' if not country }}" href="/search?q={{ facet_query|urlencode }}&scope={{ scope }}&sort={{ sort }}{{ '&online=1' if online }}">All countries</a>
+    <a class="facet{{ ' on' if not country }}" href="/search?q={{ facet_query|urlencode }}&in=world&scope={{ scope }}&sort={{ sort }}{{ '&online=1' if online }}">All countries</a>
     {% for c in found.countries[:14] %}<a class="facet{{ ' on' if c.code == country }}" href="/search?q={{ facet_query|urlencode }}&in={{ c.code }}&scope={{ scope }}&sort={{ sort }}{{ '&online=1' if online }}">{{ country_name(c.code) }} <b>{{ "{:,}".format(c.n) }}</b></a>{% endfor %}
   </nav>
   {% endif %}
@@ -72,7 +73,7 @@
   </ol>
   {% if pages > 1 %}
   <nav class="pager" aria-label="Pages">
-    {% set base = "/search?q=" ~ (q|urlencode) ~ ("&in=" ~ country if country else "") ~ "&scope=" ~ scope ~ "&sort=" ~ sort ~ ("&online=1" if online else "") %}
+    {% set base = "/search?q=" ~ (q|urlencode) ~ ("&in=" ~ country if country else ("&in=world" if chosen == "world" else "")) ~ "&scope=" ~ scope ~ "&sort=" ~ sort ~ ("&online=1" if online else "") %}
     {% if page > 1 %}<a class="btn" href="{{ base }}&page={{ page - 1 }}">← Previous</a>{% endif %}
     {% for n in range([1, page - 2]|max, [pages, page + 2]|min + 1) %}<a class="pg{{ ' on' if n == page }}" href="{{ base }}&page={{ n }}" {% if n == page %}aria-current="page"{% endif %}>{{ n }}</a>{% endfor %}
     {% if page < pages %}<a class="btn" href="{{ base }}&page={{ page + 1 }}">Next →</a>{% endif %}
@@ -88,7 +89,7 @@
 
   {% if live %}
     {% if live.slug or live.deferred %}
-    <section class="live" id="live" data-slug="{{ live.slug }}" data-query="{{ q }}" data-country="{{ chosen or country or '' }}" data-lens="{{ lens }}" data-running="{{ 1 if live.started or live.running else 0 }}" data-csrf="{{ csrf }}">
+    <section class="live" id="live" data-slug="{{ live.slug }}" data-query="{{ q }}" data-country="{{ country or preferred_country or (chosen if chosen != 'world' else '') or '' }}" data-lens="{{ lens }}" data-running="{{ 1 if live.started or live.running else 0 }}" data-csrf="{{ csrf }}">
       <div class="live-head">
         <div>
           <p class="eyebrow"><span class="pulse" aria-hidden="true"></span> {{ "Finding more, live" if total else "Searching live sources" }}</p>
@@ -132,6 +133,8 @@
       <p class="live-foot"><a class="btn" id="live-page" href="/d/{{ live.slug }}">Open the full page with every source</a></p>
       </div>
     </section>
+    {% elif live.reason == "country" %}
+    <div class="notice plain">Showing worldwide results, with countries mixed throughout the list. Choose a country above for a focused search and an additional live lookup.</div>
     {% elif live.reason == "unclear" %}
     <div class="notice plain">Searching more sources needs a kind of business, such as “dentists in Austin” or “packaging suppliers Ghana”. Here’s what Sourcebook already has.</div>
     {% elif live.reason == "limit" %}

@@ -7,7 +7,7 @@
     <p class="lede">Search shops, suppliers, services and companies worldwide. Call, email or visit their website in one click, read members’ reviews, and see exactly where each detail came from.</p>
     <form class="big-search" action="/search" role="search">
       <label class="sr" for="q-home">Search</label>
-      <input id="q-home" name="q" type="search" placeholder="Try “pharmacies in Accra” or “solar installers Kenya”" autofocus>
+      <input id="q-home" name="q" type="search" placeholder="Try hotels, software companies, or restaurants in Paris" autofocus>
       <button class="btn primary">Search</button>
     </form>
     <div class="hero-stats">
@@ -26,6 +26,7 @@
   </div>
 </section>
 <section class="wrap" id="pages">
+  <p><a href="/coverage">View country and sector coverage</a></p>
   <h2 class="section-h">Browse by country <span class="muted small-h">{{ datasets|length }} countries</span></h2>
   {% if datasets %}
   <div class="country-list">
@@ -54,7 +55,7 @@
 <section class="wrap how">
   <h2 class="section-h">How a page is made</h2>
   <ol class="steps">
-    <li><h3>Collect from open sources</h3><p>Overture Maps Places, OpenStreetMap, Wikidata, the GLEIF company register and business websites — 1,000+ new businesses every day.</p></li>
+    <li><h3>Collect from open sources</h3><p>Overture Maps Places, OpenStreetMap, Wikidata, the GLEIF company register and business websites — scheduled collection prioritizes countries and sectors with missing listings.</p></li>
     <li><h3>Read what each business publishes</h3><p>Its home, contact and about pages — respecting robots.txt — for products, phone, email, WhatsApp and Telegram.</p></li>
     <li><h3>Describe from the facts only</h3><p>Short descriptions are written from those facts, with the source links kept beside them.</p></li>
     <li><h3>Correct and export</h3><p>Anyone can suggest a correction; owners can ask for removal. Download any page as CSV or JSON.</p></li>

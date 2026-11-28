@@ -109,7 +109,7 @@ def test_country_facets_can_clear_a_country_written_in_the_query(tmp_path):
         page=c.get('/search?q=cafes+in+Ghana&online=1&sort=recent')
         link=BeautifulSoup(page.text,'html.parser').select_one('.facets a')['href']
         params=parse_qs(urlparse(link).query)
-        assert params['q']==['cafes'] and 'in' not in params
+        assert params['q']==['cafes'] and params['in']==['world']
         assert params['online']==['1'] and params['sort']==['recent']
         assert 'in Ghana' not in BeautifulSoup(c.get(link).text,'html.parser').h1.get_text()
 
@@ -124,3 +124,38 @@ def test_topic_pages_rank_real_banks_above_financial_consultants_and_colleges(tm
     db.upsert_entity('bank-in-ghana','GCB Bank',website='https://gcb.example')
     db.reindex('bank-in-ghana')
     assert db.search_page('banks',country='GH')['rows'][0]['name']=='GCB Bank'
+
+
+def test_worldwide_search_balances_countries_and_never_defaults_live_to_ghana(tmp_path,monkeypatch):
+    monkeypatch.setenv('SOURCEBOOK_DEFAULT_COUNTRY','GH')
+    db=DB(tmp_path/'world.db')
+    for cc in ['GH','US','GB','FR','DE','IN']:
+        catalog.ingest_places(db,cc,[{'id':cc+str(i),'name':('Cafe Cafe Cafe' if cc=='GH' else 'Cafe')+str(i),'category':'cafe','website':'https://example.org/'+cc+str(i)} for i in range(12)])
+    found=db.search_page('cafes',per_page=6)
+    assert len({r['country'] for r in found['rows']})==6
+    assert len(db.search_page('cafes',country='US')['rows'])==12
+    with TestClient(create_app(db,run_jobs=False)) as client:
+        r=client.get('/search?q=cafes')
+        assert 'Showing worldwide results' in r.text and 'id="live"' not in r.text
+        assert 'data-country="GH"' not in r.text
+        assert {r['country'] for r in found['rows']}=={'GH','US','GB','FR','DE','IN'}
+
+
+def test_geo_country_priority_explicit_override_and_worldwide_switch(tmp_path):
+    from bs4 import BeautifulSoup
+    db=DB(tmp_path/'geo.db')
+    for cc in ['GH','KE','CN','NG','US']:
+        catalog.ingest_places(db,cc,[{'id':cc,'name':cc+' Software company','category':'software','website':'https://'+cc.lower()+'.example'}])
+    with TestClient(create_app(db,run_jobs=False)) as c:
+        def results(url,cc):
+            r=c.get(url,headers={'x-vercel-ip-country':cc});assert r.status_code==200
+            soup=BeautifulSoup(r.text,'html.parser');return soup,[x.get_text() for x in soup.select('a.biz-name')]
+        soup,names=results('/search?q=software','KE')
+        assert names[0].startswith('KE') and len(names)==5
+        assert soup.select_one('#live')['data-country']=='KE'
+        assert 'approximate connection location' in soup.get_text()
+        _,names=results('/search?q=software','CN');assert names[0].startswith('CN')
+        _,names=results('/search?q=software+in+Nigeria','KE');assert len(names)==1 and names[0].startswith('NG')
+        _,names=results('/search?q=software&in=US','KE');assert len(names)==1 and names[0].startswith('US')
+        soup,names=results('/search?q=software&in=world','KE')
+        assert len(names)==5 and 'approximate connection location' not in soup.get_text()

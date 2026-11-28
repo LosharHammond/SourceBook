@@ -61,13 +61,21 @@ def _select(cols: set[str]) -> str:
         confidence, bbox.xmin AS lon, bbox.ymin AS lat, {status} AS status"""
 
 
-def build_pool(out: Path, per_country: int = 4000, source: str | None = None, log=print) -> dict[str, Any]:
+def build_pool(out: Path, per_country: int = 4000, source: str | None = None, log=print, per_sector: int | None = None) -> dict[str, Any]:
     """One pass over Overture places: up to per_country best-documented open places for each country, in a stable order."""
     release = latest_release() if source is None else "local"
     source = source or BUCKET.format(release=release)
     con = _connect(source)
     cols = _columns(con, source)
     log(f"Overture: reading {source}", flush=True)
+    if per_sector:
+        from ..coverage import sector_sql
+        sector=sector_sql("COALESCE(category,'')")
+        partition='cc,sector'
+        selected=f"SELECT p.*, {sector} AS sector, '{release}' AS source_release FROM p"
+        limit=max(1,int(per_sector))
+    else:
+        partition='cc'; selected='SELECT * FROM p'; limit=int(per_country)
     sql = f"""
       COPY (
         WITH p AS (
@@ -75,14 +83,16 @@ def build_pool(out: Path, per_country: int = 4000, source: str | None = None, lo
           WHERE names.primary IS NOT NULL AND addresses[1].country IS NOT NULL AND confidence >= 0.6
             AND (websites IS NOT NULL OR phones IS NOT NULL OR emails IS NOT NULL)
         )
-        SELECT * FROM p WHERE status IS NULL OR status = 'open'
-        QUALIFY row_number() OVER (PARTITION BY cc ORDER BY
-           (website IS NOT NULL)::INT + (phone IS NOT NULL)::INT + (email IS NOT NULL)::INT DESC, confidence DESC, hash(id)) <= {int(per_country)}
+        , tagged AS ({selected})
+        SELECT * FROM tagged WHERE status IS NULL OR status = 'open'
+        QUALIFY row_number() OVER (PARTITION BY {partition} ORDER BY
+           (website IS NOT NULL)::INT + (phone IS NOT NULL)::INT + (email IS NOT NULL)::INT DESC, confidence DESC, hash(id)) <= {limit}
+        ORDER BY cc, {('sector,' if per_sector else '')} id
       ) TO '{out}' (FORMAT parquet, COMPRESSION zstd)"""
     out.parent.mkdir(parents=True, exist_ok=True)
     con.execute(sql)
     stats = con.execute(f"SELECT count(*), count(DISTINCT cc) FROM read_parquet('{out}')").fetchone()
-    meta = {"release": release, "rows": int(stats[0]), "countries": int(stats[1])}
+    meta = {"release": release, "rows": int(stats[0]), "countries": int(stats[1]), "version":2 if per_sector else 1, "per_sector":per_sector}
     out.with_suffix(".json").write_text(json.dumps(meta))
     log(f"Overture pool: {meta['rows']:,} places in {meta['countries']} countries", flush=True)
     return meta
@@ -133,3 +143,20 @@ def take(pool: Path, cc: str, start: int, count: int) -> Iterator[dict[str, Any]
 
 def label(category: str | None) -> str:
     return (category or "").replace("_", " ").strip()
+
+
+def pool_metadata(pool: Path) -> dict:
+    path=pool.with_suffix('.json')
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def sector_counts(pool: Path) -> dict:
+    with _connect(str(pool)) as con:
+        return {(cc,sector):int(n) for cc,sector,n in con.execute(f"SELECT cc,sector,COUNT(*) FROM read_parquet('{pool}') GROUP BY cc,sector").fetchall()}
+
+
+def take_sector(pool: Path,cc: str,sector: str,start: int,count: int):
+    with _connect(str(pool)) as con:
+        cur=con.execute(f"SELECT * FROM read_parquet('{pool}') WHERE cc=? AND sector=? ORDER BY (website IS NOT NULL)::INT + (phone IS NOT NULL)::INT + (email IS NOT NULL)::INT DESC,confidence DESC,hash(id) LIMIT ? OFFSET ?",[cc,sector,count,start])
+        names=[d[0] for d in cur.description]
+        return [dict(zip(names,row)) for row in cur.fetchall()]

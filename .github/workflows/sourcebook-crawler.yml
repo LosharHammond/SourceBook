@@ -14,7 +14,7 @@ name: Sourcebook crawler
 on:
   push:
     branches: [main]
-    paths: ["sourcebook/catalog.py", "sourcebook/collect/overture.py", ".github/workflows/sourcebook-crawler.yml"]
+    paths: ["sourcebook/catalog.py", "sourcebook/coverage.py", "sourcebook/collect/overture.py", ".github/workflows/sourcebook-crawler.yml"]
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
@@ -44,16 +44,17 @@ jobs:
       - name: Restore the worldwide places pool
         uses: actions/cache@v4
         with:
-          path: .cache/overture-pool.parquet
-          key: overture-pool-${{ steps.month.outputs.m }}
-      - name: Worldwide businesses (100,000 seed, then 1,000 new a day)
+          path: |
+            .cache/overture-sector-pool.parquet
+            .cache/overture-sector-pool.json
+          key: overture-sector-pool-v2-${{ steps.month.outputs.m }}
+      - name: Balanced worldwide coverage (100 businesses per country and sector)
         env:
           DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}
           DATABASE_SCHEMA: sourcebook
         run: |
           test -n "$DATABASE_URL" || { echo "Add the SOURCEBOOK_DATABASE_URL secret first."; exit 1; }
-          python -m sourcebook places --target 110000 --bootstrap --minutes 25
-          python -m sourcebook places --target 1000 --daily --minutes 10
+          python -m sourcebook places --coverage --pool .cache/overture-sector-pool.parquet --per-sector 100 --target 20000 --minutes 25 --max-db-mb 420
       - name: Crawl
         env:
           DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}

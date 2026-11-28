@@ -174,7 +174,7 @@ def crawl_tick(db: DB, force: bool = False) -> list[str]:
         if d and (d["built_at"] or 0) < time.time() - 86400 and not db.jobs(dataset=slug, status=("queued", "running")):
             db.add_job(slug, None, "crawl", priority=5)
             queued.append(slug)
-    for t in db.due_targets(s["per_run"]):
+    for t in db.due_targets(max(1,s["per_run"]//2) if s["world"] else s["per_run"]):
         slug = t["dataset"] if t["dataset"] and db.dataset(t["dataset"]) else page_for(db, t["what"], t["country"], t["keywords"], t["products"])
         db.update_target(t["id"], last_run=time.time(), dataset=slug)
         if slug and not db.jobs(dataset=slug, status=("queued", "running")):

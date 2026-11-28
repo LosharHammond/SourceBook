@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Country and sector coverage{% endblock %}
+{% block main %}
+<section class="wrap page">
+<h1>Country and sector coverage</h1>
+<p>The collector aims for 100 sourced businesses in each country and business sector. Numbers below are actual saved listings. Some places have fewer than 100 available businesses in a sector; missing records are never invented.</p>
+{% if report.countries %}
+<p class="fine">Source release {{ report.release }}. Last collection report {{ fmt_date(report.at) }}. Collection status: {{ report.reason|replace("_"," ") }}. Database {{ report.database_mb }} MB.</p>
+{% if report.limited %}<p class="notice warn">Collection reached its configured storage budget. More database capacity is needed before the remaining gaps can be filled.</p>{% endif %}
+<form method="get" class="inline"><label>Country <select name="in"><option value="">All countries</option>{% for row in report.countries %}<option value="{{ row.code }}" {% if code==row.code %}selected{% endif %}>{{ country_name(row.code) }}</option>{% endfor %}</select></label><button class="btn">Show coverage</button></form>
+{% if selected %}
+<h2>{{ country_name(selected.code) }}</h2>
+<table class="table"><thead><tr><th>Sector</th><th>Saved</th><th>Target</th><th>Coverage</th></tr></thead><tbody>
+{% for sector in report.sectors %}{% set cell=selected.sectors[sector.key] %}<tr><td><a href="/search?q={{ sector.label|urlencode }}&in={{ selected.code }}">{{ sector.label }}</a></td><td>{{ cell.count }}</td><td>{{ report.target }}</td><td>{{ 'Target reached' if cell.count>=report.target else ('No more matches in the current source pool' if cell.available<report.target and report.reason != 'preparing_source' else 'Collection pending') }}</td></tr>{% endfor %}
+</tbody></table>
+{% else %}
+<table class="table"><thead><tr><th>Country</th><th>Place listings</th><th>Sectors reaching target</th><th>Details</th></tr></thead><tbody>
+{% for row in report.countries %}<tr><td>{{ country_name(row.code) }}</td><td>{{ "{:,}".format(row.total) }}</td><td>{{ row.sectors.values()|selectattr('count','ge',report.target)|list|length }} / {{ report.sectors|length }}</td><td><a href="/coverage?in={{ row.code }}">View sectors</a></td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+{% else %}<p class="notice plain">The balanced collection is being prepared. Its first saved country-and-sector report will appear here after the importer runs.</p>{% endif %}
+</section>
+{% endblock %}
