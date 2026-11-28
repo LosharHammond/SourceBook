@@ -106,3 +106,15 @@ def test_detailed_taxonomy_keeps_software_companies_out_of_generic_offices(tmp_p
     assert overture.sector_counts(pool)=={('GH','software'):5,('KE','software'):5,('US','software'):5}
     row=overture.take_sector(pool,'US','software',0,1)[0]
     assert row['category']=='software_development'
+
+
+def test_requested_country_sector_gaps_are_filled_first(tmp_path):
+    from sourcebook import coverage
+    src=tmp_path/'requested-release.parquet';make_release(src)
+    pool=tmp_path/'requested-pool.parquet';overture.build_pool(pool,source=str(src),per_sector=5,log=lambda *a,**kw:None)
+    db=DB(tmp_path/'requested.db');db.log_search('banks in Kenya','banks','KE',None,False)
+    report=coverage.grow(db,pool,target=5,per_sector=5,max_db_mb=0,requested_only=True,log=lambda *a,**kw:None)
+    assert report['new']==5
+    assert db.search_page('banks',country='KE')['total']==5
+    assert db.search_page('banks',country='GH')['total']==0
+    assert sum(row['total'] for row in report['countries'])==5

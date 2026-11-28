@@ -1,0 +1,42 @@
+name: Requested business sectors
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/requested-sectors.yml']
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: requested-business-sectors
+  cancel-in-progress: false
+jobs:
+  fill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', cache: pip}
+      - run: pip install -r requirements.txt -r requirements-crawler.txt
+      - id: month
+        run: echo "m=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - id: pool
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache/overture-sector-pool.parquet
+            .cache/overture-sector-pool.json
+          key: overture-sector-pool-v3-${{ steps.month.outputs.m }}
+      - name: Fill requested country and sector gaps
+        if: steps.pool.outputs.cache-hit == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}
+          DATABASE_SCHEMA: sourcebook
+        run: |
+          test -n "$DATABASE_URL" || { echo "Add the SOURCEBOOK_DATABASE_URL secret first."; exit 1; }
+          python -m sourcebook places --coverage --requested-only --pool .cache/overture-sector-pool.parquet --per-sector 100 --target 2000 --minutes 5 --max-db-mb 420
+      - name: Waiting for the main worldwide collector
+        if: steps.pool.outputs.cache-hit != 'true'
+        run: echo "The main collector is preparing this month's source pool. This job retries at the next scheduled run."

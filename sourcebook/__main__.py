@@ -40,6 +40,7 @@ def main() -> None:
     pl = sub.add_parser("places", help="add worldwide businesses from Overture Maps Places (needs: pip install duckdb)")
     pl.add_argument("--target", type=int, default=1000, help="how many new businesses to add")
     pl.add_argument("--coverage", action="store_true", help="fill missing country/sector coverage before growing already well-covered sectors")
+    pl.add_argument("--requested-only", action="store_true", help="fill only countries and sectors searched in the last seven days")
     pl.add_argument("--prepare-only", action="store_true", help="prepare and cache the balanced source pool without importing")
     pl.add_argument("--per-sector", type=int, default=100, help="coverage target per country and sector")
     pl.add_argument("--max-db-mb", type=int, default=420, help="stop coverage imports before the database storage limit")
@@ -94,7 +95,7 @@ def main() -> None:
             if a.prepare_only:
                 print("Balanced source pool ready.")
                 return
-            result=grow_coverage(db,pool,target=a.target,per_sector=a.per_sector,seconds=a.minutes*60,max_db_mb=a.max_db_mb)
+            result=grow_coverage(db,pool,target=a.target,per_sector=a.per_sector,seconds=a.minutes*60,max_db_mb=a.max_db_mb,requested_only=a.requested_only)
             print({k:result[k] for k in ('new','reason','database_mb')})
             return
         target = a.target - (db.entity_count() if a.bootstrap else db.new_entities_since(today_start()) if a.daily else 0)

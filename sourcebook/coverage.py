@@ -74,7 +74,12 @@ def database_bytes(db):
     from pathlib import Path
     return Path(db.path).stat().st_size
 
-def grow(db,pool,target=20000,per_sector=100,seconds=1500,max_db_mb=420,log=print):
+def requested_sectors(db):
+    with db.conn() as c:
+        rows=c.execute("SELECT DISTINCT country,what FROM searches WHERE created_at>=? AND country IS NOT NULL AND what IS NOT NULL",[time.time()-7*86400]).fetchall()
+    return {(r[0],sector_for(r[1])) for r in rows if sector_for(r[1])!='other'}
+
+def grow(db,pool,target=20000,per_sector=100,seconds=1500,max_db_mb=420,log=print,requested_only=False):
     from .collect import overture
     from .catalog import ingest_places
     end=time.monotonic()+seconds
@@ -85,7 +90,8 @@ def grow(db,pool,target=20000,per_sector=100,seconds=1500,max_db_mb=420,log=prin
     added=examined=0; reason='coverage_complete'; limited=False
     last_report=time.monotonic()
     publish_report(db,have,available,release,per_sector,0,'collecting',False,max_db_mb,log=log)
-    groups=sorted(available,key=lambda pair:(have.get(pair,0)/max(1,per_sector),hashlib.sha256((':'.join(pair)).encode()).hexdigest()))
+    requested=requested_sectors(db)
+    groups=sorted((pair for pair in available if not requested_only or pair in requested),key=lambda pair:(0 if pair in requested else 1,have.get(pair,0)/max(1,per_sector),hashlib.sha256((':'.join(pair)).encode()).hexdigest()))
     with db.conn() as c: cursors={row[0]:row[1] for row in c.execute("SELECT key,value FROM meta WHERE key LIKE 'sector_cursor:%'")}
     size=database_bytes(db)
     for cc,sector in groups:
@@ -108,10 +114,12 @@ def grow(db,pool,target=20000,per_sector=100,seconds=1500,max_db_mb=420,log=prin
             publish_report(db,have,available,release,per_sector,added,'collecting',False,max_db_mb,log=log)
             last_report=time.monotonic()
         log(f'Coverage {cc}/{sector}: {have.get((cc,sector),0)}/{per_sector}; {added} new this run',flush=True)
+    if requested_only and reason=='coverage_complete': reason='requested_updates_complete'
     return publish_report(db,have,available,release,per_sector,added,reason,limited,max_db_mb)
 
 def publish_report(db,have,available,release,per_sector=100,added=0,reason='collecting',limited=False,max_db_mb=420,log=print):
     from .pages import countries
+    have=counts(db)  # Other crawler workers may have saved listings while this run was collecting.
     all_codes=sorted(set(dict(countries()))|{cc for cc,_ in available})
     if reason=='coverage_complete' and any(have.get((cc,key),0)<per_sector for cc in all_codes for key,_,_ in SECTORS): reason='source_shortage'
     report={'at':time.time(),'target':per_sector,'release':release,'new':added,'database_mb':round(database_bytes(db)/1024**2,1),
