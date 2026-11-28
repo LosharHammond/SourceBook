@@ -600,7 +600,7 @@ class DB:
             order += "CASE WHEN (lower(e.products) LIKE ? OR lower(e.products) LIKE ? OR lower(d.title) LIKE ?) THEN 0 WHEN (" + " OR ".join("lower(e.products) LIKE ?" for _ in terms) + ") THEN 1 ELSE 2 END, "
             category_args = ['%"'+primary+'"%', '%"'+primary+' %', primary+' %', *['%"' + term + '%' for term in terms]]
         order += "(CASE WHEN e.website<>'' THEN 0 ELSE 1 END), rank DESC, lower(e.name)"
-        for mode in ("and", "or") if len(groups) > 1 else ("and",):
+        for mode in ("and", "or") if len(groups) > 1 and scope == "all" else ("and",):
             with self.conn() as c:
                 if self.pg:
                     q = pg_tsquery(groups, mode)

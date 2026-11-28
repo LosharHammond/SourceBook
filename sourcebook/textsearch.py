@@ -51,9 +51,10 @@ SYNONYMS: dict[str, list[str]] = {
     "gym": ["gym", "fitness"],
     "fitness": ["fitness", "gym"],
     "web": ["web", "website", "digital", "software"],
-    "software": ["software", "technology", "digital", "developer"],
+    "software": ["software", "programming", "saas", "application development"],
+    "webdevelopment": ["web development", "web design", "website development", "website design", "software", "programming"],
     "developer": ["developer", "software", "development", "web"],
-    "it": ["it", "technology", "software", "computer"],
+    "it": ["software", "computer", "computing", "information technology"],
     "logistics": ["logistics", "freight", "shipping", "courier", "transport", "haulage", "cargo"],
     "shipping": ["shipping", "freight", "logistics", "cargo"],
     "courier": ["courier", "delivery", "logistics"],
@@ -136,34 +137,38 @@ def singular(word: str) -> str:
 def concepts(query: str) -> list[list[str]]:
     """Each word the person typed becomes a group of equivalent search words."""
     out: list[list[str]] = []
-    for raw in re.findall(r"[a-z0-9']+", plain(query)):
+    normalized=plain(query)
+    normalized=re.sub(r"\bsoftware\s+(?:development|developers?|programmers?)\b", "software", normalized)
+    normalized=re.sub(r"\b(?:web|website)\s+(?:development|developers?|designers?|design)\b", "webdevelopment", normalized)
+    for raw in re.findall(r"[a-z0-9']+", normalized):
         raw = raw.strip("'")
         if len(raw) < 2 or raw in STOP:
             continue
         w = singular(raw)
         if w in STOP:
             continue
-        group = list(dict.fromkeys([w, *SYNONYMS.get(w, []), *([raw] if raw != w else [])]))
+        group = list(dict.fromkeys(([w] if w != "it" else []) + SYNONYMS.get(w, []) + ([raw] if raw != w else [])))
         out.append([g for g in group if g])
     return out
 
 
 def pg_tsquery(groups: list[list[str]], mode: str = "and") -> str:
-    """to_tsquery('simple', ...) text. Prefix match so 'pharm' finds 'pharmacy'."""
-    parts = []
-    for g in groups:
-        alts = [re.sub(r"[^a-z0-9]", "", w) for w in g]
-        alts = [a for a in alts if a]
-        if alts:
-            parts.append("(" + " | ".join(f"{a}:*" if len(a) >= 4 else a for a in alts) + ")")
-    return (" & " if mode == "and" else " | ").join(parts)
+    parts=[]
+    for group in groups:
+        alts=[]
+        for term in group:
+            words=re.findall(r"[a-z0-9]+",term)
+            if words: alts.append("("+" <-> ".join(word+(':*' if len(word)>=4 else '') for word in words)+")")
+        if alts:parts.append('('+' | '.join(alts)+')')
+    return (' & ' if mode=='and' else ' | ').join(parts)
 
 
 def fts5_query(groups: list[list[str]], mode: str = "and") -> str:
-    parts = []
-    for g in groups:
-        alts = [re.sub(r"[^a-z0-9]", "", w) for w in g]
-        alts = [a for a in alts if a]
-        if alts:
-            parts.append("(" + " OR ".join(f'"{a}"*' if len(a) >= 4 else f'"{a}"' for a in alts) + ")")
-    return (" AND " if mode == "and" else " OR ").join(parts)
+    parts=[]
+    for group in groups:
+        alts=[]
+        for term in group:
+            words=re.findall(r"[a-z0-9]+",term)
+            if words:alts.append('"'+' '.join(words)+'"'+('*' if len(words[-1])>=4 else ''))
+        if alts:parts.append('('+' OR '.join(alts)+')')
+    return (' AND ' if mode=='and' else ' OR ').join(parts)
