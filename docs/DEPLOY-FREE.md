@@ -53,3 +53,17 @@ cron line in the workflow to `"23 2 * * *"`. That collects far fewer than 1,000 
   "Paused here to stay within the time limit"; the crawler checks the rest within the hour.
 - Nothing runs between crawler runs, so a search started while nobody keeps the page open waits for the next run.
 - Your computer (`Sourcebook.bat`) is unchanged and still runs everything itself, using `sourcebook.db`.
+
+
+## Worldwide businesses: 100,000 to start, then 1,000 a day
+The hourly crawler runs `python -m sourcebook places`. The first run reads Overture Maps Places (about 70 million places,
+CC0 / CDLA-Permissive-2.0 / Apache-2.0, no account needed), keeps the best-documented places of every country in a small
+cached file, and adds 110,000 businesses across all countries (allow 2–3 hourly runs). After that it adds 1,000 new ones
+a day, spread across countries, never the same place twice. Bulk-imported businesses take about 1 KB each, so 100,000 use
+about 100 MB of the free 500 MB and 1,000 a day lasts roughly a year. To start it straight away: GitHub → Actions →
+Sourcebook crawler → Run workflow.
+
+## Many users at once (thousands)
+Use Supabase's **Transaction pooler** (port 6543) for `DATABASE_URL` in Vercel. Sourcebook sets its schema inside every
+transaction, so this works and lets a few database connections serve every Vercel instance. Keep `DATABASE_POOL_MAX` at 2.
+The home page's counts are cached for a minute per instance; searches use the full-text index (about 50 ms for 100,000 businesses).

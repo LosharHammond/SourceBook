@@ -14,7 +14,7 @@ name: Sourcebook crawler
 on:
   push:
     branches: [main]
-    paths: ["sourcebook/catalog.py", ".github/workflows/sourcebook-crawler.yml"]
+    paths: ["sourcebook/catalog.py", "sourcebook/collect/overture.py", ".github/workflows/sourcebook-crawler.yml"]
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
@@ -37,7 +37,23 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt -r requirements-crawler.txt
+      # The Overture "pool" (best-documented places of every country, ~50 MB) is built once a month and kept between runs.
+      - id: month
+        run: echo "m=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Restore the worldwide places pool
+        uses: actions/cache@v4
+        with:
+          path: .cache/overture-pool.parquet
+          key: overture-pool-${{ steps.month.outputs.m }}
+      - name: Worldwide businesses (100,000 seed, then 1,000 new a day)
+        env:
+          DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}
+          DATABASE_SCHEMA: sourcebook
+        run: |
+          test -n "$DATABASE_URL" || { echo "Add the SOURCEBOOK_DATABASE_URL secret first."; exit 1; }
+          python -m sourcebook places --target 110000 --bootstrap --minutes 25
+          python -m sourcebook places --target 1000 --daily --minutes 10
       - name: Crawl
         env:
           DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}
@@ -48,9 +64,8 @@ jobs:
         run: |
           test -n "$DATABASE_URL" || { echo "Add the SOURCEBOOK_DATABASE_URL secret first."; exit 1; }
           # A real CC0 seed catalogue, then at least the daily growth target where sources permit.
-          python -m sourcebook catalog --target 10000 --bootstrap --minutes 25
-          python -m sourcebook catalog --target 1000 --daily --minutes 5
-          python -m sourcebook crawl --minutes 20
+          python -m sourcebook catalog --target 1500 --daily --minutes 5
+          python -m sourcebook crawl --minutes 15
       - name: Daily heartbeat (keeps the schedule switched on)
         if: always()
         run: |

@@ -108,13 +108,41 @@ MIGRATIONS = [
     ("datasets", "review_note", "TEXT DEFAULT ''"),
     ("entities", "created_at", "REAL"),
     ("jobs", "priority", "INTEGER DEFAULT 5"),
-    ("searches", "user_id", "INTEGER"),      # 0 = someone is waiting on a search, 5 = workspace, 9 = scheduled crawl
+    ("searches", "user_id", "INTEGER"),
+    ("entities", "extra", "TEXT DEFAULT ''"),     # compact facts for bulk imports: {"src": "overture", "phone": ..., ...}      # 0 = someone is waiting on a search, 5 = workspace, 9 = scheduled crawl
 ]
 
 CONTACT_FIELDS = ("phone", "email", "whatsapp", "telegram", "website", "facebook", "instagram", "linkedin", "x")
 SOURCE_LABEL = {"osm": "OpenStreetMap", "website": "the business's own website", "submission": "submitted by the business",
                 "correction": "a reviewed correction", "curator": "the curator's list", "demo": "example data",
-                "wikidata": "Wikidata", "check": "Sourcebook's check", "gleif": "the GLEIF company register", "web": "a web search result"}
+                "wikidata": "Wikidata", "check": "Sourcebook's check", "gleif": "the GLEIF company register", "web": "a web search result", "overture": "Overture Maps Places"}
+
+
+def compact_facts(e: dict[str, Any]) -> list[dict[str, Any]]:
+    """Facts stored inline on the entity row by bulk imports (to keep the database small), shaped like rows of the facts table."""
+    try:
+        extra = json.loads(e.get("extra") or "{}")
+    except ValueError:
+        return []
+    if not extra:
+        return []
+    src_type = extra.get("src", "overture")
+    lat, lon = e.get("lat"), e.get("lon")
+    url = (f"https://explore.overturemaps.org/#17/{lat:.5f}/{lon:.5f}" if lat is not None and lon is not None
+           else "https://docs.overturemaps.org/guides/places/")
+    when = e.get("updated_at") or e.get("created_at") or 0
+    return [{"id": 0, "entity": e["id"], "field": k, "value": v, "source_url": url, "source_type": src_type, "observed_at": when}
+            for k, v in extra.items() if k != "src" and v]
+
+
+def compact_description(e: dict[str, Any]) -> str:
+    from .pages import country_name
+    products = e["products"] if isinstance(e.get("products"), list) else json.loads(e.get("products") or "[]")
+    kind = products[0] if products else "business"
+    country = (e.get("dataset") or "").rsplit("-", 1)[-1].upper()
+    where = ", ".join(x for x in (e.get("city"), country_name(country) if len(country) == 2 else "") if x)
+    return (f"{e['name']} is listed as {'an' if kind[:1] in 'aeiou' else 'a'} {kind}{' in ' + where if where else ''} in Overture Maps Places. "
+            "Sourcebook shows only the contacts that listing publishes.")
 
 
 def slugify(text: str) -> str:
@@ -128,7 +156,7 @@ def default_path() -> Path:
 STOP = {"in", "the", "of", "and", "for", "a", "an", "to", "near", "suppliers", "supplier", "companies", "company", "list", "who"}
 
 
-SCHEMA_VERSION = "4"   # raise when SCHEMA or MIGRATIONS change, so PostgreSQL re-applies them once
+SCHEMA_VERSION = "5"   # raise when SCHEMA or MIGRATIONS change, so PostgreSQL re-applies them once
 
 
 def pg_schema_sql() -> str:
@@ -222,11 +250,12 @@ class DB:
             conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"; SET search_path TO "{schema}", public; SET client_encoding TO \'UTF8\'')
             conn.commit()
 
+        self._schema = schema
         key = f"{self.url}|{schema}"
         if key not in _pools:
             _pools[key] = ConnectionPool(self.url, min_size=0, max_size=int(os.environ.get("DATABASE_POOL_MAX", "3")),
                                          configure=configure, max_idle=120, timeout=30, open=True,
-                                         kwargs={"prepare_threshold": None, "connect_timeout": 10})
+                                         kwargs={"prepare_threshold": None, "connect_timeout": 10}, check=ConnectionPool.check_connection)
         self._pool = _pools[key]
         with self.conn() as c:
             c.execute("SELECT pg_advisory_xact_lock(4207)")
@@ -241,6 +270,8 @@ class DB:
     def conn(self) -> Iterator[Any]:
         if self.pg:
             with self._pool.connection() as raw:   # commits on success, rolls back on error
+                # per transaction too, so Supabase's transaction pooler (port 6543, for many simultaneous visitors) works
+                raw.execute(f'SET LOCAL search_path TO "{self._schema}", public')
                 yield _PgConn(raw)
             return
         c = sqlite3.connect(self.path, timeout=30)
@@ -362,6 +393,10 @@ class DB:
         e["products"] = json.loads(e.get("products") or "[]")
         e["description_sources"] = json.loads(e.get("description_sources") or "[]")
         facts = self.facts(e["id"]) if facts is None else facts
+        facts = compact_facts(e) + list(facts)
+        if not e.get("description") and e.get("extra"):
+            e["description"] = compact_description(e)
+            e["description_sources"] = [facts[0]["source_url"]] if facts else []
         e["facts"] = facts
         contacts: dict[str, list[dict[str, Any]]] = {}
         for f in facts:
@@ -396,6 +431,25 @@ class DB:
                 c.execute("DELETE FROM entities WHERE id=?", (eid,))
 
     # ------------------------------------------------------------------ search
+    def index_entities(self, ids: list[str]) -> None:
+        """Add or refresh the search entries of these businesses only (fast for big imports)."""
+        if not ids:
+            return
+        with self.conn() as c:
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                marks = ",".join("?" * len(chunk))
+                if self.pg:
+                    c.execute(f"""INSERT INTO search(entity,dataset,doc) SELECT id,dataset, setweight(to_tsvector('simple',name),'A')
+                                  || setweight(to_tsvector('simple',COALESCE(city,'') || ' ' || COALESCE(region,'') || ' ' || products),'B')
+                                  || to_tsvector('simple',COALESCE(description,'')) FROM entities WHERE id IN ({marks}) AND hidden=0
+                                  ON CONFLICT(entity) DO UPDATE SET dataset=excluded.dataset, doc=excluded.doc""", chunk)
+                else:
+                    c.execute(f"DELETE FROM search WHERE entity IN ({marks})", chunk)
+                    for r in c.execute(f"SELECT id, dataset, name, city, products, description FROM entities WHERE id IN ({marks}) AND hidden=0", chunk).fetchall():
+                        c.execute("INSERT INTO search(entity, dataset, name, city, products, description) VALUES(?,?,?,?,?,?)",
+                                  (r["id"], r["dataset"], r["name"], r["city"], " ".join(json.loads(r["products"] or "[]")), r["description"]))
+
     def reindex(self, dataset: str) -> None:
         with self.conn() as c:
             c.execute("DELETE FROM search WHERE dataset=?", (dataset,))
@@ -414,25 +468,69 @@ class DB:
                               (r["id"], dataset, r["name"], r["city"], products, r["description"]))
 
     def search(self, query: str, limit: int = 50, published_only: bool = True, country: str | None = None) -> list[dict[str, Any]]:
-        terms = [t for t in re.findall(r"[\w']+", query.lower()) if len(t) > 1 and t not in STOP]
-        if not terms:
-            return []
-        if self.pg:
-            tsq = " | ".join(f"{t.replace(chr(39), '')}:*" for t in terms if t.replace(chr(39), ""))
+        return self.search_page(query, country=country, per_page=limit, published_only=published_only)["rows"]
+
+    def search_page(self, query: str, country: str | None = None, page: int = 1, per_page: int = 25,
+                    published_only: bool = True) -> dict[str, Any]:
+        """Every saved business matching the words, across all pages. Words are singularised and widened with synonyms; all
+        words must match, and if nothing does, any word may. Returns rows, total and a per-country breakdown."""
+        from .textsearch import concepts, fts5_query, pg_tsquery
+        groups = concepts(query)
+        empty = {"rows": [], "total": 0, "countries": [], "relaxed": False, "page": page, "per_page": per_page}
+        if not groups:
+            return empty
+        page, per_page = max(1, int(page)), max(1, min(100, int(per_page)))
+        status = "(d.status IN ('published','discovered') OR ?=0)"
+        for mode in ("and", "or") if len(groups) > 1 else ("and",):
             with self.conn() as c:
-                rows = c.execute("""SELECT s.entity, s.dataset, e.slug, e.name, e.city, e.products, e.description, d.status AS dataset_status,
-                                    -ts_rank(s.doc, to_tsquery('simple', ?::text)) AS rank
-                                    FROM search s JOIN entities e ON e.id = s.entity JOIN datasets d ON d.slug = s.dataset
-                                    WHERE s.doc @@ to_tsquery('simple', ?::text) AND (d.status IN ('published', 'discovered') OR ?=0) AND (?='' OR d.country=?)
-                                    ORDER BY rank LIMIT ?""", (tsq, tsq, int(published_only), country or "", country or "", limit)).fetchall()
-            return [{**dict(r), "products": json.loads(r["products"] or "[]")} for r in rows]
-        fts = " OR ".join(f'"{t}"*' for t in terms)
-        with self.conn() as c:
-            rows = c.execute("""SELECT s.entity, s.dataset, e.slug, e.name, e.city, e.products, e.description, d.status AS dataset_status, bm25(search) AS rank
-                                FROM search s JOIN entities e ON e.id = s.entity JOIN datasets d ON d.slug = s.dataset
-                                WHERE search MATCH ? AND (d.status IN ('published', 'discovered') OR ?=0) AND (?='' OR d.country=?) ORDER BY rank LIMIT ?""",
-                             (fts, int(published_only), country or "", country or "", limit)).fetchall()
-        return [{**dict(r), "products": json.loads(r["products"] or "[]")} for r in rows]
+                if self.pg:
+                    q = pg_tsquery(groups, mode)
+                    base = (" FROM search s JOIN entities e ON e.id = s.entity JOIN datasets d ON d.slug = s.dataset"
+                            " WHERE s.doc @@ to_tsquery('simple', ?::text) AND e.hidden=0 AND " + status)
+                    args: list[Any] = [q, int(published_only)]
+                    rank = "ts_rank(s.doc, to_tsquery('simple', ?::text))"
+                    rank_args = [q]
+                else:
+                    q = fts5_query(groups, mode)
+                    base = (" FROM search s JOIN entities e ON e.id = s.entity JOIN datasets d ON d.slug = s.dataset"
+                            " WHERE search MATCH ? AND e.hidden=0 AND " + status)
+                    args = [q, int(published_only)]
+                    rank = "-bm25(search)"
+                    rank_args = []
+                facet = c.execute("SELECT d.country AS country, COUNT(*) AS n" + base + " GROUP BY d.country ORDER BY n DESC", args).fetchall()
+                countries = [{"code": r["country"], "n": int(r["n"])} for r in facet if r["country"]]
+                cwhere, cargs = ("", []) if not country else (" AND d.country=?", [country])
+                total = sum(x["n"] for x in countries if not country or x["code"] == country)
+                if not total:
+                    if mode == "and" and len(groups) > 1:
+                        continue
+                    return {**empty, "countries": countries}
+                rows = c.execute(
+                    "SELECT e.id AS entity, e.dataset, e.slug, e.name, e.city, e.region, e.products, e.description, e.website, e.lat, e.lon,"
+                    " e.extra, d.status AS dataset_status, d.country, d.title AS dataset_title,"
+                    " (SELECT value FROM facts f WHERE f.entity=e.id AND f.field='phone' LIMIT 1) AS phone,"
+                    " (SELECT value FROM facts f WHERE f.entity=e.id AND f.field='email' LIMIT 1) AS email,"
+                    " (SELECT value FROM facts f WHERE f.entity=e.id AND f.field='whatsapp' LIMIT 1) AS whatsapp,"
+                    " (SELECT AVG(rating) FROM business_reviews r WHERE r.entity=e.id AND r.hidden=0) AS rating,"
+                    " (SELECT COUNT(*) FROM business_reviews r WHERE r.entity=e.id AND r.hidden=0) AS reviews,"
+                    " (SELECT COALESCE(SUM(value),0) FROM business_votes v WHERE v.entity=e.id) AS score, "
+                    + rank + " AS rank" + base + cwhere +
+                    " ORDER BY rank DESC, (CASE WHEN e.website<>'' THEN 0 ELSE 1 END), lower(e.name) LIMIT ? OFFSET ?",
+                    [*rank_args, *args, *cargs, per_page, (page - 1) * per_page]).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["products"] = json.loads(d.get("products") or "[]")
+                try:
+                    extra = json.loads(d.pop("extra", "") or "{}")
+                except ValueError:
+                    extra = {}
+                for k in ("phone", "email", "whatsapp"):
+                    d[k] = d.get(k) or extra.get(k)
+                d["rating"] = round(float(d["rating"]), 1) if d.get("rating") is not None else None
+                out.append(d)
+            return {"rows": out, "total": total, "countries": countries, "relaxed": mode == "or", "page": page, "per_page": per_page}
+        return empty
 
     # ------------------------------------------------------------------ corrections
     def add_correction(self, **fields: Any) -> int:

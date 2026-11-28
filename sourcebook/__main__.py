@@ -37,6 +37,14 @@ def main() -> None:
     cat.add_argument("--minutes", type=float, default=30)
     cat.add_argument("--daily", action="store_true", help="subtract businesses already added today from target")
     cat.add_argument("--bootstrap", action="store_true", help="only add the deficit below the initial target")
+    pl = sub.add_parser("places", help="add worldwide businesses from Overture Maps Places (needs: pip install duckdb)")
+    pl.add_argument("--target", type=int, default=1000, help="how many new businesses to add")
+    pl.add_argument("--bootstrap", action="store_true", help="only add what is missing below --target businesses in total")
+    pl.add_argument("--daily", action="store_true", help="only add what is missing below --target new businesses today")
+    pl.add_argument("--pool", default=os.environ.get("OVERTURE_POOL", ".cache/overture-pool.parquet"))
+    pl.add_argument("--per-country", type=int, default=4000, help="places kept per country in the local pool")
+    pl.add_argument("--source", help="read this Parquet instead of Overture's bucket (tests)")
+    pl.add_argument("--minutes", type=float, default=30)
     ma = sub.add_parser("make-admin", help="give an existing account admin rights")
     ma.add_argument("email")
     a = p.parse_args()
@@ -67,6 +75,19 @@ def main() -> None:
         from .discover import today_start
         target = a.target - (db.entity_count() if a.bootstrap else db.new_entities_since(today_start()) if a.daily else 0)
         print(asyncio.run(grow(db, max(0,target), seconds=a.minutes*60)))
+    elif a.cmd == "places":
+        import time as _t
+        from .catalog import grow_places
+        from .collect.overture import build_pool
+        from .discover import today_start
+        pool = Path(a.pool)
+        target = a.target - (db.entity_count() if a.bootstrap else db.new_entities_since(today_start()) if a.daily else 0)
+        if target <= 0:
+            print("Target already reached; nothing to add.")
+            return
+        if not pool.exists() or _t.time() - pool.stat().st_mtime > 35 * 86400:
+            build_pool(pool, per_country=a.per_country, source=a.source)
+        print(grow_places(db, pool, target, seconds=a.minutes * 60))
     elif a.cmd == "make-admin":
         user = db.user(email=a.email)
         if not user:

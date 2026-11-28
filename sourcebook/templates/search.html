@@ -1,27 +1,90 @@
 {% extends "base.html" %}
-{% block title %}Search{% if q %}: {{ q }}{% endif %}{% endblock %}
+{% block title %}{% if q %}{{ q }} · {{ "{:,}".format(total) }} businesses{% else %}Search businesses{% endif %}{% endblock %}
 {% block head %}<meta name="robots" content="noindex">{% endblock %}
 {% block main %}
-<section class="wrap page">
-  <form class="search-bar" action="/search" role="search">
-    <label class="sr" for="sq">What are you looking for?</label>
-    <input id="sq" name="q" type="search" value="{{ q }}" placeholder="e.g. cocoa exporters, solar installers Kenya" required>
-    <label class="sr" for="sin">Country</label>
-    <select id="sin" name="in">{% for code, name in COUNTRIES %}<option value="{{ code }}" {% if code == chosen %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
-    <button class="btn primary">Search</button>
-  </form>
-  <p class="fine search-note">Type a kind of business. A country in the words wins over the one picked in the list.</p>
+<section class="search-top">
+  <div class="wrap">
+    <form class="search-bar" action="/search" role="search">
+      <div class="field-q">
+        <svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <label class="sr" for="sq">What are you looking for?</label>
+        <input id="sq" name="q" type="search" value="{{ q }}" placeholder="Business type, name or product — e.g. pharmacies, solar installers" autocomplete="off" required autofocus>
+      </div>
+      <label class="sr" for="sin">Country</label>
+      <select id="sin" name="in"><option value="">All countries</option>{% for code, name in COUNTRIES %}<option value="{{ code }}" {% if code == chosen %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+      <button class="btn primary big">Search</button>
+    </form>
+    {% if not q %}
+    <div class="try"><span>Popular:</span>{% for t in ["Pharmacies in Ghana", "Restaurants in Lagos", "Software companies Kenya", "Hotels in Accra", "Banks", "Solar installers", "Lawyers in London", "Logistics companies"] %}<a class="chip link" href="/search?q={{ t|urlencode }}">{{ t }}</a>{% endfor %}</div>
+    {% endif %}
+  </div>
+</section>
 
-  <p class="fine">Saved results appear first. Live searches check open business sources independently and merge new matches below. Each profile links to the original sources.</p>
+<section class="wrap page">
+{% if q %}
+  <div class="results-head">
+    <div>
+      <h1>{% if total %}{{ "{:,}".format(total) }} {{ "business" if total == 1 else "businesses" }}{% else %}No saved businesses yet{% endif %} <span class="for">for “{{ what or q }}”{% if country %} in {{ country_name(country) }}{% endif %}</span></h1>
+      {% if found.relaxed %}<p class="muted">No business matched every word, so these match at least one of them.</p>{% endif %}
+    </div>
+    {% if total > found.per_page %}<p class="muted">Page {{ page }} of {{ pages }}</p>{% endif %}
+  </div>
+  {% if found.countries|length > 1 or country %}
+  <nav class="facets" aria-label="Filter by country">
+    <a class="facet{{ ' on' if not country }}" href="/search?q={{ (what or q)|urlencode }}">All countries</a>
+    {% for c in found.countries[:14] %}<a class="facet{{ ' on' if c.code == country }}" href="/search?q={{ (what or q)|urlencode }}&in={{ c.code }}">{{ country_name(c.code) }} <b>{{ "{:,}".format(c.n) }}</b></a>{% endfor %}
+  </nav>
+  {% endif %}
+
+  {% if rows %}
+  <ol class="biz-list" start="{{ (page - 1) * found.per_page + 1 }}">
+    {% for r in rows %}
+    <li class="biz">
+      <div class="biz-main">
+        <a class="biz-name" href="/d/{{ r.dataset }}/{{ r.slug }}">{{ r.name }}</a>
+        <p class="biz-where">{% if r.products %}<span class="cat">{{ r.products[0]|capitalize }}</span> · {% endif %}{{ r.city or "Town not listed" }}{% if r.country %}, {{ country_name(r.country) }}{% endif %}</p>
+        <div class="biz-meta">
+          {% if r.rating %}<span class="stars" title="{{ r.rating }} out of 5">{% set full = (r.rating + 0.5)|int %}{% for i in range(5) %}<i class="{{ 'on' if i < full }}">★</i>{% endfor %} <b>{{ r.rating }}</b> ({{ r.reviews }})</span>{% else %}<a class="no-rev" href="/d/{{ r.dataset }}/{{ r.slug }}#community">No reviews yet · Write the first</a>{% endif %}
+          {% if r.score %}<span class="score {{ 'up' if r.score > 0 else 'down' }}">{{ "+" if r.score > 0 }}{{ r.score }} recommend</span>{% endif %}
+          {% for p in r.products[1:3] %}<span class="chip">{{ p }}</span>{% endfor %}
+        </div>
+      </div>
+      <div class="biz-actions">
+        {% if r.phone %}<a class="act" href="tel:{{ r.phone|replace(' ', '') }}" rel="nofollow"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>Call</a>{% endif %}
+        {% if r.whatsapp %}<a class="act" href="https://wa.me/{{ r.whatsapp|replace('+','')|replace(' ','') }}" rel="nofollow noopener" target="_blank">WhatsApp</a>{% endif %}
+        {% if r.email %}<a class="act" href="mailto:{{ r.email }}" rel="nofollow"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 6-10 7L2 6"/></svg>Email</a>{% endif %}
+        {% if r.website %}<a class="act" href="{{ r.website }}" rel="nofollow noopener" target="_blank"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg>Website</a>{% endif %}
+        <a class="btn small primary" href="/d/{{ r.dataset }}/{{ r.slug }}">View profile</a>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% if pages > 1 %}
+  <nav class="pager" aria-label="Pages">
+    {% set base = "/search?q=" ~ ((what or q)|urlencode) ~ ("&in=" ~ country if country else "") %}
+    {% if page > 1 %}<a class="btn" href="{{ base }}&page={{ page - 1 }}">← Previous</a>{% endif %}
+    {% for n in range([1, page - 2]|max, [pages, page + 2]|min + 1) %}<a class="pg{{ ' on' if n == page }}" href="{{ base }}&page={{ n }}" {% if n == page %}aria-current="page"{% endif %}>{{ n }}</a>{% endfor %}
+    {% if page < pages %}<a class="btn" href="{{ base }}&page={{ page + 1 }}">Next →</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% elif not (live and live.slug) %}
+  <div class="empty">
+    <h3>Nothing matches “{{ q }}” yet</h3>
+    <p>Try a broader word (“clinic” instead of “paediatric clinic”), remove the town, or pick “All countries”.</p>
+    <div class="try">{% for t in ["Pharmacies", "Restaurants", "Hotels", "Banks", "Schools", "Software companies"] %}<a class="chip link" href="/search?q={{ t|urlencode }}{{ '&in=' ~ country if country }}">{{ t }}</a>{% endfor %}</div>
+  </div>
+  {% endif %}
+
   {% if live %}
     {% if live.slug %}
     <section class="live" id="live" data-slug="{{ live.slug }}" data-lens="{{ lens }}" data-running="{{ 1 if live.started or live.running else 0 }}" data-csrf="{{ csrf }}">
       <div class="live-head">
         <div>
+          <p class="eyebrow"><span class="pulse" aria-hidden="true"></span> {{ "Finding more, live" if total else "Searching live sources" }}</p>
           <h2>{{ live.title or (live.what|capitalize ~ " in " ~ country_name(live.country)) }}</h2>
           <p class="muted" id="live-progress">{% if live.started or live.running %}Searching {{ sources|join(", ") }}…{% else %}Loading…{% endif %}</p>
         </div>
-        <div class="live-count"><span id="live-count">…</span><span>businesses</span></div>
+        <div class="live-count"><span id="live-count">…</span><span>found live</span></div>
       </div>
       <div class="live-bar" {% if not (live.started or live.running) %}hidden{% endif %} id="live-bar"><span></span></div>
       <div id="source-status" class="notice plain" role="status" aria-live="polite">
@@ -30,9 +93,10 @@
         <span data-source="wikidata">Wikidata: waiting</span> ·
         <span data-source="gleif">Company register: waiting</span>
       </div>
+      <div id="live-body">
       <div class="lens-row" role="group" aria-label="What you sell">
         <span class="lens-label">What you sell</span>
-        {% for key, (lbl, who, _w) in LENSES.items() %}<a class="lens{{ ' on' if key == lens }}" href="/search?q={{ q|urlencode }}&in={{ chosen }}&lens={{ key }}" title="{{ who }}" data-lens="{{ key }}" {% if key == lens %}aria-current="true"{% endif %}>{{ lbl }}</a>{% endfor %}
+        {% for key, (lbl, who, _w) in LENSES.items() %}<a class="lens{{ ' on' if key == lens }}" href="/search?q={{ q|urlencode }}&in={{ chosen }}&lens={{ key }}#live" title="{{ who }}" data-lens="{{ key }}" {% if key == lens %}aria-current="true"{% endif %}>{{ lbl }}</a>{% endfor %}
       </div>
       <div class="tabs-row" id="tabs" role="tablist" aria-label="Filter results"></div>
       <div class="results-tools">
@@ -55,6 +119,7 @@
       </div>
       <p class="fine">Reasons come from checks Sourcebook made of the map, the business’s website and the company register{% if live.place %}, in and around {{ live.place.name }}{% endif %}. Check details before you get in touch, and say where you found them. Open a business profile to read community reviews, add your review, or vote.</p>
       <p class="live-foot"><a class="btn" href="/d/{{ live.slug }}">Open the full page with every source</a></p>
+      </div>
     </section>
     {% elif live.reason == "unclear" %}
     <div class="notice plain">Searching more sources needs a kind of business, such as “dentists in Austin” or “packaging suppliers Ghana”. Here’s what Sourcebook already has.</div>
@@ -65,19 +130,7 @@
     {% endif %}
   {% endif %}
 
-  {% if hits %}
-  <h2 class="section-h small">{% if live and live.slug %}Also matching on other pages{% else %}Matching businesses{% endif %}</h2>
-  <ul class="rows">
-    {% for h in hits %}
-    <li class="row"><a href="/d/{{ h.dataset }}/{{ h.slug }}"><h3>{{ h.name }}</h3></a>
-      <p class="muted">{{ h.city or "Town not listed" }}, in {{ names.get(h.dataset, "") }}</p>
-      {% if h.products %}<div class="chips">{% for p in h.products[:5] %}<span class="chip">{{ p }}</span>{% endfor %}</div>{% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-  {% elif q and not (live and live.slug) %}
-  <div class="empty"><h3>No businesses match “{{ q }}” yet</h3><p>Try a kind of business, such as “labels” or “cartons”, or a town, such as “Tema”.</p></div>
-  {% endif %}
+{% endif %}
 </section>
 {% endblock %}
 {% block scripts %}
@@ -168,6 +221,7 @@
       setTimeout(tick, 3000);
     } else {
       $("live-bar").hidden = true;
+      if (!data.count && {{ 1 if total else 0 }}) { $("live-body").hidden = true; $("source-status").hidden = true; $("live-progress").textContent = "Nothing new found live right now. The results above are saved businesses; Sourcebook keeps collecting every hour."; return; }
       $("live-progress").textContent = data.count ? `Checked ${data.checked}. Ranked for: ${data.lens_label}.` : (data.progress && /could not|timed out|error|failed/i.test(data.progress) ? data.progress + " Please retry later; this is not proof that no businesses exist." : "No matching businesses collected yet. Try a related category or another place; the crawler will revisit this search.");
     }
   };

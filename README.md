@@ -28,6 +28,7 @@ A web application of public data pages about businesses, for builders and resear
 
 | Source | What it gives | Licence |
 |---|---|---|
+| Overture Maps Places | 100,000 businesses worldwide to start, then 1,000 a day, with category, phone, website and address | CC0 / CDLA-Permissive-2.0 / Apache-2.0 by source |
 | OpenStreetMap | Mapped businesses whose names or tags match, with tagged contacts | ODbL: keep the attribution and share-alike notice |
 | Wikidata | Companies in that country whose name or industry matches, with website, phone and head office | CC0 |
 | GLEIF (Legal Entity Identifiers) | Officially registered companies with legal name and address | CC0 |

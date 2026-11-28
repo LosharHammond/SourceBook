@@ -7,11 +7,25 @@
   "address": {"@type": "PostalAddress", "addressLocality": e.city, "addressCountry": d.country}} | tojson }}</script>
 {% endif %}{% endblock %}
 {% block main %}
-<section class="ds-head slim">
+<section class="ds-head slim profile-head">
   <div class="wrap">
-    <p class="crumbs"><a href="/">Data pages</a> / <a href="/d/{{ d.slug }}">{{ d.title }}</a></p>
-    <h1>{{ e.name }}</h1>
-    <p class="lede">{{ e.city or "Town not listed" }}{% if e.region %}, {{ e.region }}{% endif %}. Last checked {{ fmt_date(e.checked_at) }}.</p>
+    <p class="crumbs"><a href="/">Home</a> / <a href="/d/{{ d.slug }}">{{ d.title }}</a></p>
+    <div class="ph-row">
+      <div>
+        {% if e.products %}<p class="eyebrow">{{ e.products[0] }}</p>{% endif %}
+        <h1>{{ e.name }}</h1>
+        <p class="lede">{{ e.city or "Town not listed" }}{% if e.region %}, {{ e.region }}{% endif %} · Last checked {{ fmt_date(e.checked_at) }}</p>
+        {% if not e.demo %}<p class="ph-rating"><a href="#community">{% if feedback.rating %}{% set full = (feedback.rating + 0.5)|int %}<span class="stars">{% for i in range(5) %}<i class="{{ 'on' if i < full }}">★</i>{% endfor %}</span> <b>{{ feedback.rating }}</b> · {{ feedback.count }} review{{ "s" if feedback.count != 1 }}{% else %}<span class="stars">{% for i in range(5) %}<i>★</i>{% endfor %}</span> No reviews yet — be the first{% endif %}</a>{% if feedback.votes %} <span class="score {{ 'up' if feedback.score >= 0 else 'down' }}">{{ "+" if feedback.score > 0 }}{{ feedback.score }} recommend</span>{% endif %}</p>{% endif %}
+      </div>
+      <div class="ph-actions">
+        {% if e.contacts.phone %}<a class="btn" href="tel:{{ e.contacts.phone[0].value|replace(' ', '') }}" rel="nofollow">Call</a>{% endif %}
+        {% if e.contacts.whatsapp %}<a class="btn" href="https://wa.me/{{ e.contacts.whatsapp[0].value|replace('+','')|replace(' ','') }}" rel="nofollow noopener" target="_blank">WhatsApp</a>{% endif %}
+        {% if e.contacts.email %}<a class="btn" href="mailto:{{ e.contacts.email[0].value }}" rel="nofollow">Email</a>{% endif %}
+        {% if e.website %}<a class="btn" href="{{ e.website }}" rel="nofollow noopener" target="_blank">Website ↗</a>{% endif %}
+        {% if e.lat is not none and e.lon is not none %}<a class="btn" href="https://www.openstreetmap.org/?mlat={{ e.lat }}&mlon={{ e.lon }}#map=17/{{ e.lat }}/{{ e.lon }}" rel="noopener" target="_blank">Map ↗</a>{% endif %}
+        {% if not e.demo %}<a class="btn primary" href="#community">Write a review</a>{% endif %}
+      </div>
+    </div>
   </div>
 </section>
 {% if sent %}<div class="wrap"><div class="notice ok" role="status"><strong>Thanks — your correction was sent.</strong> A reviewer checks it against the evidence before the page changes.</div></div>{% endif %}
@@ -19,25 +33,46 @@
 <section class="wrap profile">
   <div class="main-col">
     {% if not e.demo %}
-    <article class="card" id="community">
-      <h2>Community reviews and votes</h2>
-      <p>{% if feedback.rating %}<strong>{{ feedback.rating }} / 5</strong> from {{ feedback.count }} reviews.{% else %}No reviews yet.{% endif %} Recommendation score: <strong>{{ feedback.score }}</strong> ({{ feedback.votes }} votes).</p>
-      <p class="fine">Sourcebook members' opinions, separate from sourced business facts. One review and one vote per account. Share your own experience and avoid private information. Use the correction form to report abuse.</p>
+    <article class="card community" id="community">
+      <div class="cm-head">
+        <div>
+          <h2>Reviews and votes</h2>
+          <p class="muted">{% if feedback.rating %}<b class="big-rating">{{ feedback.rating }}</b> out of 5 from {{ feedback.count }} review{{ "s" if feedback.count != 1 }}{% else %}No reviews yet. Share what working with them was like.{% endif %}</p>
+        </div>
+        <div class="vote-box" role="group" aria-label="Recommend this business">
+          <span class="vote-n {{ 'up' if feedback.score > 0 else 'down' if feedback.score < 0 }}">{{ "+" if feedback.score > 0 }}{{ feedback.score }}</span>
+          <span class="muted small">{{ feedback.votes }} vote{{ "s" if feedback.votes != 1 }}</span>
+          {% if user %}
+          <form method="post" action="{{ path }}/community/vote" class="vote-form">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button class="vote{{ ' on' if feedback.my_vote == 1 }}" name="value" value="{{ 0 if feedback.my_vote == 1 else 1 }}" aria-pressed="{{ 'true' if feedback.my_vote == 1 else 'false' }}">▲ Recommend</button>
+            <button class="vote down{{ ' on' if feedback.my_vote == -1 }}" name="value" value="{{ 0 if feedback.my_vote == -1 else -1 }}" aria-pressed="{{ 'true' if feedback.my_vote == -1 else 'false' }}">▼ Not recommended</button>
+          </form>
+          {% else %}
+          <div class="vote-form"><a class="vote" href="/signin?next={{ (path ~ '#community')|urlencode }}">▲ Recommend</a><a class="vote down" href="/signin?next={{ (path ~ '#community')|urlencode }}">▼ Not recommended</a></div>
+          {% endif %}
+        </div>
+      </div>
       {% if user %}
-      <form method="post" action="{{ path }}/community/vote" class="inline">
+      <form method="post" action="{{ path }}/community/review" class="review-form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="btn" name="value" value="1">Recommend{% if feedback.my_vote == 1 %} (your vote){% endif %}</button>
-        <button class="btn" name="value" value="-1">Do not recommend{% if feedback.my_vote == -1 %} (your vote){% endif %}</button>
-        {% if feedback.my_vote %}<button class="btn" name="value" value="0">Remove my vote</button>{% endif %}
+        <fieldset class="star-pick"><legend>Your rating</legend>
+          {% for n in range(5,0,-1) %}<input type="radio" id="star{{ n }}" name="rating" value="{{ n }}" required><label for="star{{ n }}" title="{{ n }} star{{ 's' if n > 1 }}">★</label>{% endfor %}
+        </fieldset>
+        <label for="review-body" class="sr">Your experience</label>
+        <textarea id="review-body" name="body" minlength="10" maxlength="2000" rows="3" required placeholder="What was good or bad? Products, service, delivery, prices… (at least 10 characters)"></textarea>
+        <div class="rf-foot"><span class="fine">One review per account — posting again updates yours. Don’t include private information.</span><button class="btn primary">Post review</button></div>
       </form>
-      <form method="post" action="{{ path }}/community/review" class="form">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label for="rating">Your rating</label><select id="rating" name="rating" required>{% for n in range(5,0,-1) %}<option value="{{ n }}">{{ n }} stars</option>{% endfor %}</select>
-        <label for="review-body">Your experience</label><textarea id="review-body" name="body" minlength="10" maxlength="2000" rows="3" required></textarea>
-        <button class="btn primary">Save or update my review</button>
-      </form>
-      {% else %}<p><a href="/signin?next={{ path|urlencode }}">Sign in to review or vote</a>.</p>{% endif %}
-      {% for r in feedback.reviews %}<div class="review"><h3>{{ r.author or "Sourcebook member" }} — {{ r.rating }} / 5</h3><p>{{ r.body }}</p><small>{{ fmt_date(r.updated_at) }}</small></div>{% endfor %}
+      {% else %}
+      <div class="signin-cta"><span>Sign in to rate, review and vote. It’s free and takes a minute.</span><a class="btn primary" href="/signin?next={{ (path ~ '#community')|urlencode }}">Sign in to review</a><a class="btn" href="/signup?next={{ (path ~ '#community')|urlencode }}">Create account</a></div>
+      {% endif %}
+      {% for r in feedback.reviews %}
+      <div class="review">
+        <div class="rv-top"><span class="avatar">{{ (r.author or "S")[:1]|upper }}</span><div><b>{{ r.author or "Sourcebook member" }}</b><span class="stars small">{% for i in range(5) %}<i class="{{ 'on' if i < r.rating }}">★</i>{% endfor %}</span></div><small class="muted">{{ fmt_date(r.updated_at) }}</small></div>
+        <p>{{ r.body }}</p>
+      </div>
+      {% endfor %}
+      <p class="fine">Members’ opinions, kept separate from the sourced facts below. Use “Fix or remove this listing” to report abuse.</p>
     </article>
     {% endif %}
     <article class="card">
@@ -45,7 +80,7 @@
       <p class="desc">{{ e.description or "No description yet." }}</p>
       {% if e.description_sources %}<p class="fine">Written from:
         {% for s in e.description_sources %}<a href="{{ s }}" rel="nofollow noopener" target="_blank">[{{ loop.index }}]</a> {% endfor %}</p>{% endif %}
-      {% if e.products %}
+      {% if by_field.get("product") %}
       <h3>Supplies</h3>
       <ul class="facts">
         {% for f in by_field.get("product", []) %}

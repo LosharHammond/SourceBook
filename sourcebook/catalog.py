@@ -120,3 +120,88 @@ def load_curated(db: DB) -> int:
         db.reindex(slug)
     db.set_meta("curated_version", version)
     return added
+
+
+# ---------------------------------------------------------------------------------------------- Overture Maps places
+SOCIAL_FIELDS = (("facebook.com", "facebook"), ("instagram.com", "instagram"), ("linkedin.com", "linkedin"),
+                 ("twitter.com", "x"), ("x.com", "x"))
+
+
+def _places_dataset(db: DB, country: str) -> str:
+    from .collect.overture import LICENCE
+    slug = "businesses-" + country.lower()
+    if not db.dataset(slug):
+        db.create_dataset(slug, "Businesses in " + country_name(country),
+                          f"Shops, services and companies in {country_name(country)} with a published website, phone or email. "
+                          f"Source: {LICENCE}. Listings are not endorsements; check details before you rely on them.", country,
+                          {"slug": slug, "country": country, "sources": ["overture"], "what": "businesses"}, None, "published")
+    return slug
+
+
+def ingest_places(db: DB, country: str, rows: list[dict]) -> int:
+    """Add Overture places to the country's page. Re-running is safe: the same place keeps the same id."""
+    from .collect.overture import label
+    if not rows:
+        return 0
+    slug = _places_dataset(db, country)
+    now = time.time()
+    entities = []
+    for r in rows:
+        name = (r.get("name") or "").strip()
+        if not name:
+            continue
+        gid = str(r["id"])
+        eslug = slugify(name)[:55] + "-" + slugify(gid)[-8:]
+        eid = slug + ":" + eslug
+        lat = float(r["lat"]) if r.get("lat") is not None else None
+        lon = float(r["lon"]) if r.get("lon") is not None else None
+        cat = label(r.get("category"))
+        products = [p for p in dict.fromkeys([cat, *[label(a) for a in (r.get("alternates") or [])[-2:]]]) if p]
+        city = (r.get("city") or "").strip()
+        website = (r.get("website") or "").strip()
+        address = ", ".join(x for x in (r.get("street"), city, r.get("postcode")) if x)
+        social = (r.get("social") or "").strip()
+        sfield = next((f for dom, f in SOCIAL_FIELDS if dom in social.lower()), "")
+        extra = {"src": "overture", "phone": (r.get("phone") or "").strip(), "email": (r.get("email") or "").strip(),
+                 "website": website, "address": address}
+        if sfield:
+            extra[sfield] = social
+        extra = {k: v[:300] for k, v in extra.items() if v}
+        entities.append((eid, slug, name, eslug, city, (r.get("region") or "").strip(), website, lat, lon,
+                         json.dumps(products), json.dumps(extra, separators=(",", ":")), now, now))
+    with db.conn() as c:
+        before = c.execute("SELECT COUNT(*) FROM entities WHERE dataset=?", (slug,)).fetchone()[0]
+        sql = ("INSERT INTO entities(id,dataset,name,slug,city,region,website,lat,lon,products,extra,updated_at,created_at)"
+               " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, city=excluded.city,"
+               " website=excluded.website, products=excluded.products, extra=excluded.extra, updated_at=excluded.updated_at")
+        if db.pg:
+            with c.raw.cursor() as cur:
+                cur.executemany(sql.replace("?", "%s"), entities)
+        else:
+            c.executemany(sql, entities)
+        after = c.execute("SELECT COUNT(*) FROM entities WHERE dataset=?", (slug,)).fetchone()[0]
+        c.execute("UPDATE datasets SET built_at=? WHERE slug=?", (now, slug))
+    db.index_entities([e[0] for e in entities])
+    return after - before
+
+
+def grow_places(db: DB, pool, target: int, seconds: float = 1800, log=print) -> dict:
+    """Add up to target new businesses from the Overture pool, spread across every country."""
+    from .collect import overture
+    end = time.time() + seconds
+    available = overture.pool_counts(pool)
+    done = {cc: int(db.meta("overture_done_" + cc, "0")) for cc in available}
+    plan = overture.quotas(available, done, target)
+    added = 0
+    for cc, n in sorted(plan.items(), key=lambda kv: -kv[1]):
+        if time.time() > end:
+            log("Time limit reached; the next run carries on.", flush=True)
+            break
+        start = done.get(cc, 0)
+        rows = list(overture.take(pool, cc, start, n))
+        new = ingest_places(db, cc, rows)
+        db.set_meta("overture_done_" + cc, str(start + len(rows)))
+        added += new
+    db.set_meta("overture_last_run", json.dumps({"at": time.time(), "new": added, "countries": len(plan)}))
+    log(f"Overture: {added:,} new businesses across {len(plan)} countries", flush=True)
+    return {"new": added, "countries": len(plan)}

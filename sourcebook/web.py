@@ -212,40 +212,75 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         return None
 
     # ------------------------------------------------------------------ public pages
+    home_cache: dict[str, Any] = {"at": 0.0}
+
     async def home(request: Request) -> Response:
-        recent = sorted(db.datasets(status="discovered"), key=lambda d: d["built_at"] or 0, reverse=True)[:8]
-        return render("home.html", request, datasets=db.datasets(), recent=[d for d in recent if d["n"]], total=db.entity_count(),
-                      today=db.new_entities_since(discover.today_start()))
+        # the counts scan every page; many visitors at once share one result for a minute
+        if time.time() - home_cache["at"] > 60:
+            recent = sorted(db.datasets(status="discovered"), key=lambda d: d["built_at"] or 0, reverse=True)[:8]
+            sets = db.datasets()
+            by_country: dict[str, dict[str, Any]] = {}
+            for d in sets:
+                if not d["country"] or not d["n"]:
+                    continue
+                cur = by_country.setdefault(d["country"], {"title": country_name(d["country"]), "n": 0, "slug": d["slug"], "best": 0})
+                cur["n"] += d["n"]
+                if d["slug"].startswith("businesses-") or (d["n"] > cur["best"] and not cur["slug"].startswith("businesses-")):
+                    cur["slug"], cur["best"] = d["slug"], d["n"]
+            home_cache.update(at=time.time(), datasets=sorted(by_country.values(), key=lambda d: d["title"]), recent=[d for d in recent if d["n"]],
+                              total=db.entity_count(), today=db.new_entities_since(discover.today_start()),
+                              countries=len({d["country"] for d in sets if d["country"]}))
+        c = home_cache
+        return render("home.html", request, datasets=c["datasets"], recent=c["recent"], total=c["total"], today=c["today"],
+                      country_count=len(c["datasets"]))
 
     async def search(request: Request) -> Response:
+        """Saved businesses first (instant, from the whole database), then live collection for more in the background."""
+        import asyncio
         q = request.query_params.get("q", "").strip()[:200]
-        chosen = request.query_params.get("in", "").upper() or default_country
-        if chosen not in dict(countries()):
-            chosen = default_country
+        picked = request.query_params.get("in", "").upper()
+        picked = picked if picked in dict(countries()) else ""
         lens = request.query_params.get("lens", "mixed")
         if lens not in leadmod.LENSES:
             lens = "mixed"
+        try:
+            page = max(1, min(200, int(request.query_params.get("page", "1"))))
+        except ValueError:
+            page = 1
         user = auth.current_user(request)
-        visible = [d for d in db.datasets(status=None) if d["status"] in ("published", "discovered")]
-        hits = db.search(q) if q else []
-        names = {d["slug"]: d["title"] for d in visible}
         live = None
+        found = {"rows": [], "total": 0, "countries": [], "relaxed": False, "page": 1, "per_page": 25}
+        what, country = "", picked
         if q:
-            p = await discover.resolve(db, q, chosen)
-            hits = db.search(p["what"], country=p["country"] if p["named_country"] or "in" in request.query_params else None)
-            if p["slug"] and not discover.needs_run(db, p["slug"]):
-                db.log_search(q, p["what"], p["country"], p["slug"], False, user["id"] if user else None)
-                live = {"slug": p["slug"], "what": p["what"], "country": p["country"], "place": p["place_info"], "started": False,
-                        "running": bool(db.jobs(dataset=p["slug"], status=("queued", "running")))}
-            elif discovery_limit.allow(auth.client_ip(request)) or (user or {}).get("role") == "admin":
-                live = await discover.start_discovery(db, q, chosen, user["id"] if user else None, parsed=p)
-            else:
-                live = {"started": False, "reason": "limit", "what": p["what"], "country": p["country"]}
-            if live.get("slug"):
-                hits = [h for h in hits if h["dataset"] != live["slug"]]
-                live["title"] = (db.dataset(live["slug"]) or {}).get("title", "")
+            parsed = discover.parse_search(q, None)
+            what = parsed["what"] or q
+            country = parsed["country"] if parsed["named_country"] else picked
+            found = db.search_page(what, country=country or None, page=page, per_page=25)
+            if not found["total"] and parsed["place"]:
+                found = db.search_page(what + " " + parsed["place"], country=country or None, page=page, per_page=25)
+            # live collection needs one country: the one named or picked, else where most saved matches are, else the default
+            # live collection needs one country: the one named or picked; with no country and saved results, saved results are enough
+            live_country = country or (None if found["total"] else default_country)
+            if page == 1 and live_country:
+                try:
+                    p = await asyncio.wait_for(discover.resolve(db, q, live_country), timeout=8)
+                except Exception:  # noqa: BLE001 - a slow town lookup must never block saved results
+                    p = {**discover.parse_search(q, live_country), "place_info": None, "slug": None}
+                    p["slug"] = discover.find_topic(db, p["what"], p["country"], None) if p["country"] and discover.valid_topic(p["what"]) else None
+                if p["slug"] and not discover.needs_run(db, p["slug"]):
+                    db.log_search(q, p["what"], p["country"], p["slug"], False, user["id"] if user else None)
+                    live = {"slug": p["slug"], "what": p["what"], "country": p["country"], "place": p["place_info"], "started": False,
+                            "running": bool(db.jobs(dataset=p["slug"], status=("queued", "running")))}
+                elif discovery_limit.allow(auth.client_ip(request)) or (user or {}).get("role") == "admin":
+                    live = await discover.start_discovery(db, q, live_country, user["id"] if user else None, parsed=p)
+                else:
+                    live = {"started": False, "reason": "limit", "what": p["what"], "country": p["country"]}
+                if live.get("slug"):
+                    live["title"] = (db.dataset(live["slug"]) or {}).get("title", "")
+        pages = max(1, -(-found["total"] // found["per_page"])) if found["total"] else 0
         monitored = bool(user and live and live.get("slug") and any(m["dataset"] == live["slug"] for m in db.monitors(user["id"])))
-        return render("search.html", request, q=q, hits=hits, names=names, live=live, chosen=chosen, lens=lens, LENSES=leadmod.LENSES,
+        return render("search.html", request, q=q, what=what, found=found, rows=found["rows"], total=found["total"], page=page,
+                      pages=min(pages, 200), live=live, chosen=picked, country=country, lens=lens, LENSES=leadmod.LENSES,
                       country_name=country_name, sources=source_list(), monitored=monitored)
 
     def source_list() -> list[str]:
@@ -391,6 +426,8 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
             return not_found(request)
         user = auth.current_user(request)
         form = await request.form()
+        if not auth.csrf_ok(request, form):
+            return message(request, 400, "Please try again", "That form expired. Go back, refresh the page and send it again.")
         if not correction_limit.allow(str(user["id"])):
             return message(request, 429, "Please wait", "Try again later.")
         try:
