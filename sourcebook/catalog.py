@@ -244,6 +244,7 @@ def repair_generated_descriptions(db):
     with db.conn() as c:
         rows=c.execute("SELECT e.id,e.dataset,e.name,e.description,d.country FROM entities e JOIN datasets d ON d.slug=e.dataset WHERE e.description LIKE e.name || ' is a %' AND e.dataset NOT LIKE 'businesses-%'").fetchall()
     touched=set()
+    updates=[]
     for row in rows:
         text=row['description']
         # The generated first sentence has no source-backed sector classification.
@@ -252,9 +253,15 @@ def repair_generated_descriptions(db):
         split=tail.find('. ')
         remainder=tail[split+2:] if split>=0 else ''
         neutral=row['name']+' is listed in '+country_name(row['country'])+'.'
-        with db.conn() as c:
-            c.execute('UPDATE entities SET description=? WHERE id=?',(neutral+(' '+remainder if remainder else ''),row['id']))
+        updates.append((neutral+(' '+remainder if remainder else ''),row['id']))
         touched.add(row['dataset'])
+    if updates:
+        with db.conn() as c:
+            if db.pg:
+                with c.raw.cursor() as cur:
+                    cur.executemany('UPDATE entities SET description=%s WHERE id=%s',updates)
+            else:
+                c.executemany('UPDATE entities SET description=? WHERE id=?',updates)
     for dataset in touched: db.reindex(dataset)
     db.set_meta('neutral_descriptions_v1','done')
     return len(rows)
