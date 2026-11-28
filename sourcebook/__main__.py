@@ -40,6 +40,7 @@ def main() -> None:
     pl = sub.add_parser("places", help="add worldwide businesses from Overture Maps Places (needs: pip install duckdb)")
     pl.add_argument("--target", type=int, default=1000, help="how many new businesses to add")
     pl.add_argument("--coverage", action="store_true", help="fill missing country/sector coverage before growing already well-covered sectors")
+    pl.add_argument("--prepare-only", action="store_true", help="prepare and cache the balanced source pool without importing")
     pl.add_argument("--per-sector", type=int, default=100, help="coverage target per country and sector")
     pl.add_argument("--max-db-mb", type=int, default=420, help="stop coverage imports before the database storage limit")
     pl.add_argument("--bootstrap", action="store_true", help="only add what is missing below --target businesses in total")
@@ -90,6 +91,9 @@ def main() -> None:
             if not pool.exists() or meta.get('version')!=2 or _t.time()-pool.stat().st_mtime>35*86400:
                 publish_report(db,counts(db),{},'preparing',a.per_sector,reason='preparing_source',max_db_mb=a.max_db_mb)
                 build_pool(pool,source=a.source,per_sector=a.per_sector)
+            if a.prepare_only:
+                print("Balanced source pool ready.")
+                return
             result=grow_coverage(db,pool,target=a.target,per_sector=a.per_sector,seconds=a.minutes*60,max_db_mb=a.max_db_mb)
             print({k:result[k] for k in ('new','reason','database_mb')})
             return

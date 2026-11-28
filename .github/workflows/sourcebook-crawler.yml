@@ -25,7 +25,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: sourcebook-crawler
+  group: sourcebook-crawler-worldwide-v2
   cancel-in-progress: false
 jobs:
   crawl:
@@ -42,7 +42,22 @@ jobs:
       - id: month
         run: echo "m=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
       - name: Restore the worldwide places pool
-        uses: actions/cache@v4
+        id: pool-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache/overture-sector-pool.parquet
+            .cache/overture-sector-pool.json
+          key: overture-sector-pool-v2-${{ steps.month.outputs.m }}
+      - name: Prepare balanced country and sector sources
+        timeout-minutes: 25
+        env:
+          DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}
+          DATABASE_SCHEMA: sourcebook
+        run: python -m sourcebook places --coverage --prepare-only --pool .cache/overture-sector-pool.parquet --per-sector 100
+      - name: Save the source pool before importing
+        if: steps.pool-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
           path: |
             .cache/overture-sector-pool.parquet
@@ -54,7 +69,7 @@ jobs:
           DATABASE_SCHEMA: sourcebook
         run: |
           test -n "$DATABASE_URL" || { echo "Add the SOURCEBOOK_DATABASE_URL secret first."; exit 1; }
-          python -m sourcebook places --coverage --pool .cache/overture-sector-pool.parquet --per-sector 100 --target 20000 --minutes 25 --max-db-mb 420
+          python -m sourcebook places --coverage --pool .cache/overture-sector-pool.parquet --per-sector 100 --target 20000 --minutes ${{ steps.pool-cache.outputs.cache-hit == 'true' && '25' || '10' }} --max-db-mb 420
       - name: Crawl
         env:
           DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}
@@ -66,7 +81,7 @@ jobs:
           test -n "$DATABASE_URL" || { echo "Add the SOURCEBOOK_DATABASE_URL secret first."; exit 1; }
           # A real CC0 seed catalogue, then at least the daily growth target where sources permit.
           python -m sourcebook catalog --target 1500 --daily --minutes 5
-          python -m sourcebook crawl --minutes 15
+          python -m sourcebook crawl --minutes 10
       - name: Daily heartbeat (keeps the schedule switched on)
         if: always()
         run: |

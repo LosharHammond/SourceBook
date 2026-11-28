@@ -81,3 +81,14 @@ def test_coverage_stops_at_configured_storage_budget(tmp_path):
     db=DB(tmp_path/'limit.db')
     report=coverage.grow(db,pool,target=100,per_sector=5,max_db_mb=0.001,log=lambda *a,**kw:None)
     assert report['limited'] and report['new']==0 and report['reason']=='storage_limit'
+
+
+def test_prepare_pool_can_be_cached_before_importing(tmp_path,monkeypatch):
+    import sys
+    from sourcebook.__main__ import main
+    src=tmp_path/'prepare-release.parquet';make_release(src)
+    pool=tmp_path/'prepared.parquet';database=tmp_path/'prepared.db'
+    monkeypatch.setattr(sys,'argv',['sourcebook','--db',str(database),'places','--coverage','--prepare-only','--source',str(src),'--pool',str(pool),'--per-sector','5'])
+    main()
+    assert overture.pool_metadata(pool)['version']==2
+    assert DB(database).entity_count()==0
