@@ -266,7 +266,7 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
             elif page==1: live={'reason':'country','slug':''}
         pages=min(200,max(1,-(-found['total']//found['per_page']))) if found['total'] else 0
         return render('search.html',request,q=q,what=what,found=found,rows=found['rows'],total=found['total'],page=page,pages=pages,
-                      live=live,chosen=('world' if worldwide else picked),country=country,lens=lens,LENSES=leadmod.LENSES,country_name=country_name,
+                      live=live,chosen=('world' if worldwide and not country else (country or picked)),country=country,lens=lens,LENSES=leadmod.LENSES,country_name=country_name,
                       sources=source_list(),monitored=False,scope=scope,sort=sort,online=online,facet_query=facet_query,preferred_country=preferred_country)
 
     async def search_start(request: Request) -> Response:

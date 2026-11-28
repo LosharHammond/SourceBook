@@ -155,7 +155,8 @@ def test_geo_country_priority_explicit_override_and_worldwide_switch(tmp_path):
         assert soup.select_one('#live')['data-country']=='KE'
         assert 'approximate connection location' in soup.get_text()
         _,names=results('/search?q=software','CN');assert names[0].startswith('CN')
-        _,names=results('/search?q=software+in+Nigeria','KE');assert len(names)==1 and names[0].startswith('NG')
+        soup,names=results('/search?q=software+in+Nigeria','KE');assert len(names)==1 and names[0].startswith('NG')
+        assert soup.select_one('#sin option[selected]')['value']=='NG'
         _,names=results('/search?q=software&in=US','KE');assert len(names)==1 and names[0].startswith('US')
         soup,names=results('/search?q=software&in=world','KE')
         assert len(names)==5 and 'approximate connection location' not in soup.get_text()
