@@ -245,17 +245,19 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         except ValueError: page=1
         found={'rows':[],'total':0,'countries':[],'relaxed':False,'page':page,'per_page':25}
         what,country,live='',picked,None
+        facet_query=q
         if q:
             parsed=discover.parse_search(q,None)
             what=parsed['what'] or q
             country=parsed['country'] if parsed['named_country'] else picked
+            if parsed['named_country']: facet_query=what+(' in '+parsed['place'] if parsed['place'] else '')
             found=db.search_page(what,country=country or None,page=page,scope=scope,sort=sort,city=parsed['place'] or '',online=online)
             if page==1 and discover.valid_topic(what):
                 live={'deferred':True,'slug':'','what':what,'country':country or default_country,'place':None,'started':False,'running':False}
         pages=min(200,max(1,-(-found['total']//found['per_page']))) if found['total'] else 0
         return render('search.html',request,q=q,what=what,found=found,rows=found['rows'],total=found['total'],page=page,pages=pages,
                       live=live,chosen=picked,country=country,lens=lens,LENSES=leadmod.LENSES,country_name=country_name,
-                      sources=source_list(),monitored=False,scope=scope,sort=sort,online=online)
+                      sources=source_list(),monitored=False,scope=scope,sort=sort,online=online,facet_query=facet_query)
 
     async def search_start(request: Request) -> Response:
         import asyncio

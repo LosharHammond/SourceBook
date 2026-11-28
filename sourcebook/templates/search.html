@@ -31,8 +31,8 @@
   </div>
   {% if found.countries|length > 1 or country %}
   <nav class="facets" aria-label="Filter by country">
-    <a class="facet{{ ' on' if not country }}" href="/search?q={{ q|urlencode }}&scope={{ scope }}&sort={{ sort }}{{ '&online=1' if online }}">All countries</a>
-    {% for c in found.countries[:14] %}<a class="facet{{ ' on' if c.code == country }}" href="/search?q={{ q|urlencode }}&in={{ c.code }}&scope={{ scope }}&sort={{ sort }}{{ '&online=1' if online }}">{{ country_name(c.code) }} <b>{{ "{:,}".format(c.n) }}</b></a>{% endfor %}
+    <a class="facet{{ ' on' if not country }}" href="/search?q={{ facet_query|urlencode }}&scope={{ scope }}&sort={{ sort }}{{ '&online=1' if online }}">All countries</a>
+    {% for c in found.countries[:14] %}<a class="facet{{ ' on' if c.code == country }}" href="/search?q={{ facet_query|urlencode }}&in={{ c.code }}&scope={{ scope }}&sort={{ sort }}{{ '&online=1' if online }}">{{ country_name(c.code) }} <b>{{ "{:,}".format(c.n) }}</b></a>{% endfor %}
   </nav>
   {% endif %}
 

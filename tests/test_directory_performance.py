@@ -99,3 +99,16 @@ def test_category_matches_rank_ahead_of_names_that_only_mention_the_category(tmp
         {'id':'bank','name':'Savings Union','category':'bank','city':'Accra','website':'https://bank.example'}])
     assert db.search_page('banks',country='GH')['rows'][0]['name']=='Savings Union'
     assert db.search_page('National Banking College',country='GH')['rows'][0]['name']=='National Banking College'
+
+
+def test_country_facets_can_clear_a_country_written_in_the_query(tmp_path):
+    from bs4 import BeautifulSoup
+    from urllib.parse import urlparse,parse_qs
+    db=DB(tmp_path/'facets.db');seed(db,6)
+    with TestClient(create_app(db,run_jobs=False)) as c:
+        page=c.get('/search?q=cafes+in+Ghana&online=1&sort=recent')
+        link=BeautifulSoup(page.text,'html.parser').select_one('.facets a')['href']
+        params=parse_qs(urlparse(link).query)
+        assert params['q']==['cafes'] and 'in' not in params
+        assert params['online']==['1'] and params['sort']==['recent']
+        assert 'in Ghana' not in BeautifulSoup(c.get(link).text,'html.parser').h1.get_text()
