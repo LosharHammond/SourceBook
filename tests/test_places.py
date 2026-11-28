@@ -131,3 +131,31 @@ def test_updated_official_source_feed_is_imported_once_and_stays_searchable(tmp_
     path.write_text(json.dumps([row,{**row,'name':'Second Source-backed Food Factory','website':'https://second.example'}]))
     assert catalog.load_curated(db,path)==1
     assert db.search_page('food processing',country='NG')['total']==2
+
+
+def test_daily_growth_skips_coverage_imports_and_resumes(tmp_path):
+    src=tmp_path/'release.parquet'; make_release(src)
+    pool=tmp_path/'pool.parquet'
+    overture.build_pool(pool,per_country=20,source=str(src),log=lambda *a,**k:None)
+    db=DB(tmp_path/'growth.db')
+    for cc in ['GH','KE','US']:
+        catalog.ingest_places(db,cc,list(overture.take(pool,cc,0,10)))
+    result=catalog.grow_places(db,pool,20,log=lambda *a,**k:None)
+    assert result['new']==20 and db.entity_count()==50
+    result=catalog.grow_places(db,pool,20,log=lambda *a,**k:None)
+    assert result['new']==10 and result['reason']=='source_exhausted'
+    assert catalog.grow_places(db,pool,20,log=lambda *a,**k:None)['new']==0
+
+
+def test_pipeline_health_preserves_last_success_and_exposes_failure(tmp_path,monkeypatch):
+    from sourcebook import pipeline
+    db=DB(tmp_path/'health.db')
+    monkeypatch.setattr(pipeline.time,'time',lambda:10000)
+    pipeline.record(db,'worldwide','success')
+    monkeypatch.setattr(pipeline.time,'time',lambda:11000)
+    pipeline.record(db,'worldwide','running')
+    pipeline.record(db,'worldwide','failure')
+    row=pipeline.health(db)[0]
+    assert row['status']=='failure' and row['last_success_at']==10000 and not row['stale']
+    monkeypatch.setattr(pipeline.time,'time',lambda:20000)
+    assert pipeline.health(db)[0]['stale']

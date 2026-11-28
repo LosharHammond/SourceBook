@@ -15,20 +15,25 @@ jobs:
   fill:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}
+      DATABASE_SCHEMA: sourcebook
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.12', cache: pip}
       - run: pip install -r requirements.txt -r requirements-crawler.txt
-      - id: month
-        run: echo "m=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Record collection start
+        run: python -m sourcebook.pipeline requested running
+      - id: release
+        run: python -c "from sourcebook.collect.overture import latest_release; print('id='+latest_release())" >> "$GITHUB_OUTPUT"
       - id: pool
         uses: actions/cache/restore@v4
         with:
           path: |
             .cache/overture-sector-pool.parquet
             .cache/overture-sector-pool.json
-          key: overture-sector-pool-v3-${{ steps.month.outputs.m }}
+          key: overture-sector-pool-v3-1000-${{ steps.release.outputs.id }}
       - name: Fill requested country and sector gaps
         if: steps.pool.outputs.cache-hit == 'true'
         env:
@@ -40,3 +45,6 @@ jobs:
       - name: Waiting for the main worldwide collector
         if: steps.pool.outputs.cache-hit != 'true'
         run: echo "The main collector is preparing this month's source pool. This job retries at the next scheduled run."
+      - name: Record collection outcome
+        if: always()
+        run: python -m sourcebook.pipeline requested ${{ job.status != 'success' && job.status || (steps.pool.outputs.cache-hit == 'true' && 'success' || 'waiting_source') }}

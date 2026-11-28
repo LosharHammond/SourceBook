@@ -235,7 +235,8 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         report=json.loads(db.meta('business_coverage','{}'))
         code=request.query_params.get('in','').upper()
         selected=next((row for row in report.get('countries',[]) if row['code']==code),None)
-        return render('coverage.html',request,report=report,selected=selected,code=code,country_name=country_name)
+        from .pipeline import health
+        return render('coverage.html',request,pipelines=health(db),report=report,selected=selected,code=code,country_name=country_name)
 
     def search(request: Request) -> Response:
         """Only saved data on the critical path. Remote discovery starts after the page is visible."""

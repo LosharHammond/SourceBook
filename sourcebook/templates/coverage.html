@@ -3,6 +3,8 @@
 {% block main %}
 <section class="wrap page">
 <h1>Country and sector coverage</h1>
+<p>Collection runs automatically: worldwide every hour, requested sectors every 15 minutes. After filling coverage gaps, the worldwide job continues toward 1,000 new places per day where sources and storage permit.</p>
+{% for pipeline in pipelines %}<p class="notice plain"><strong>{{ pipeline.kind|capitalize }} collector:</strong> {{ pipeline.status|replace('_',' ') }}. Last successful run: {{ fmt_date(pipeline.last_success_at) if pipeline.last_success_at else 'not reported yet' }}.{% if pipeline.stale %} No recent successful run has been recorded; check GitHub Actions.{% endif %}</p>{% endfor %}
 <p>The collector aims for 100 sourced businesses in each country and business sector. Numbers below are actual saved listings. Some places have fewer than 100 available businesses in a sector; missing records are never invented.</p>
 {% if report.countries %}
 <p class="fine">Source release {{ report.release }}. Last collection report {{ fmt_date(report.at) }}. Collection status: {{ report.reason|replace("_"," ") }}. Added {{ "{:,}".format(report.new) }} businesses in this collection run. Database {{ report.database_mb }} MB.</p>

@@ -189,23 +189,51 @@ def ingest_places(db: DB, country: str, rows: list[dict]) -> int:
     return after - before
 
 
-def grow_places(db: DB, pool, target: int, seconds: float = 1800, log=print) -> dict:
-    """Add up to target new businesses from the Overture pool, spread across every country."""
+def grow_places(db: DB, pool, target: int, seconds: float = 1800, log=print, max_db_mb=420) -> dict:
+    """Resume across releases and skip previously imported places until actual new target."""
     from .collect import overture
-    end = time.time() + seconds
+    from .coverage import database_bytes
+    end = time.monotonic() + seconds
     available = overture.pool_counts(pool)
-    done = {cc: int(db.meta("overture_done_" + cc, "0")) for cc in available}
-    plan = overture.quotas(available, done, target)
-    added = 0
-    for cc, n in sorted(plan.items(), key=lambda kv: -kv[1]):
-        if time.time() > end:
-            log("Time limit reached; the next run carries on.", flush=True)
-            break
-        start = done.get(cc, 0)
-        rows = list(overture.take(pool, cc, start, n))
-        new = ingest_places(db, cc, rows)
-        db.set_meta("overture_done_" + cc, str(start + len(rows)))
-        added += new
-    db.set_meta("overture_last_run", json.dumps({"at": time.time(), "new": added, "countries": len(plan)}))
-    log(f"Overture: {added:,} new businesses across {len(plan)} countries", flush=True)
-    return {"new": added, "countries": len(plan)}
+    meta = overture.pool_metadata(pool)
+    prefix = "places_cursor:" + str(meta.get("release", "local")) + ":" + str(meta.get("per_sector", 0)) + ":"
+    with db.conn() as c:
+        known = {r[0] for r in c.execute("SELECT id FROM entities WHERE dataset LIKE 'businesses-%'")}
+    done = {cc: int(db.meta(prefix + cc, "0")) for cc in available}
+    added = scanned = 0
+    touched = set()
+    reason = "source_exhausted"
+    while added < target:
+        if time.monotonic() >= end:
+            reason = "time_limit"; break
+        if max_db_mb and database_bytes(db) >= max_db_mb * 1024**2:
+            reason = "storage_limit"; break
+        plan = overture.quotas(available, done, target-added)
+        if not plan: break
+        for cc,n in sorted(plan.items(), key=lambda kv: -kv[1]):
+            if time.monotonic() >= end: break
+            start = done[cc]
+            rows = list(overture.take(pool,cc,start,min(max(n,100),available[cc]-start)))
+            selected = []
+            consumed = 0
+            for row in rows:
+                consumed += 1
+                eid = "businesses-"+cc.lower()+":"+slugify(row['name'])[:55]+"-"+slugify(str(row['id']))[-8:]
+                if eid not in known:
+                    selected.append(row); known.add(eid)
+                if len(selected) >= min(n,target-added): break
+            if not consumed:
+                done[cc] = available[cc]
+            else:
+                done[cc] += consumed
+            scanned += consumed
+            added += ingest_places(db,cc,selected)
+            db.set_meta(prefix+cc,str(done[cc]))
+            touched.add(cc)
+            if added >= target: break
+            if max_db_mb and database_bytes(db) >= max_db_mb*1024**2: break
+    if added >= target: reason = "daily_target"
+    result = {"at":time.time(),"new":added,"scanned":scanned,"countries":len(touched),"reason":reason}
+    db.set_meta("overture_last_run",json.dumps(result))
+    log(f"Overture: {added:,} actual new businesses; {reason}",flush=True)
+    return result

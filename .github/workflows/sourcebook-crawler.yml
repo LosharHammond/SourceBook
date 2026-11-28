@@ -25,12 +25,15 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: sourcebook-crawler-worldwide-v3
+  group: sourcebook-crawler-worldwide-v4
   cancel-in-progress: false
 jobs:
   crawl:
     runs-on: ubuntu-latest
     timeout-minutes: 58
+    env:
+      DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}
+      DATABASE_SCHEMA: sourcebook
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,9 +41,11 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt -r requirements-crawler.txt
-      # The Overture "pool" (best-documented places of every country, ~50 MB) is built once a month and kept between runs.
-      - id: month
-        run: echo "m=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      # Cache a larger balanced source pool for each published Overture release.
+      - name: Record collection start
+        run: python -m sourcebook.pipeline worldwide running
+      - id: release
+        run: python -c "from sourcebook.collect.overture import latest_release; print('id='+latest_release())" >> "$GITHUB_OUTPUT"
       - name: Restore the worldwide places pool
         id: pool-cache
         uses: actions/cache/restore@v4
@@ -48,13 +53,13 @@ jobs:
           path: |
             .cache/overture-sector-pool.parquet
             .cache/overture-sector-pool.json
-          key: overture-sector-pool-v3-${{ steps.month.outputs.m }}
+          key: overture-sector-pool-v3-1000-${{ steps.release.outputs.id }}
       - name: Prepare balanced country and sector sources
         timeout-minutes: 25
         env:
           DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}
           DATABASE_SCHEMA: sourcebook
-        run: python -m sourcebook places --coverage --prepare-only --pool .cache/overture-sector-pool.parquet --per-sector 100
+        run: python -m sourcebook places --coverage --prepare-only --pool .cache/overture-sector-pool.parquet --per-sector 1000
       - name: Save the source pool before importing
         if: steps.pool-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -62,14 +67,16 @@ jobs:
           path: |
             .cache/overture-sector-pool.parquet
             .cache/overture-sector-pool.json
-          key: overture-sector-pool-v3-${{ steps.month.outputs.m }}
+          key: overture-sector-pool-v3-1000-${{ steps.release.outputs.id }}
       - name: Balanced worldwide coverage (100 businesses per country and sector)
         env:
           DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}
           DATABASE_SCHEMA: sourcebook
         run: |
           test -n "$DATABASE_URL" || { echo "Add the SOURCEBOOK_DATABASE_URL secret first."; exit 1; }
-          python -m sourcebook places --coverage --pool .cache/overture-sector-pool.parquet --per-sector 100 --target 20000 --minutes ${{ steps.pool-cache.outputs.cache-hit == 'true' && '25' || '10' }} --max-db-mb 420
+          python -m sourcebook places --coverage --pool .cache/overture-sector-pool.parquet --per-sector 100 --target 20000 --minutes ${{ steps.pool-cache.outputs.cache-hit == 'true' && '20' || '5' }} --max-db-mb 420
+      - name: Continue daily growth beyond initial coverage
+        run: python -m sourcebook places --daily --target 1000 --pool .cache/overture-sector-pool.parquet --minutes 5 --max-db-mb 420
       - name: Crawl
         env:
           DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}
@@ -82,6 +89,9 @@ jobs:
           # A real CC0 seed catalogue, then at least the daily growth target where sources permit.
           python -m sourcebook catalog --target 1500 --daily --minutes 5
           python -m sourcebook crawl --minutes 10
+      - name: Record collection outcome
+        if: always()
+        run: python -m sourcebook.pipeline worldwide ${{ job.status }}
       - name: Daily heartbeat (keeps the schedule switched on)
         if: always()
         run: |
