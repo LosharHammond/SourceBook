@@ -91,6 +91,7 @@ SYNONYMS: dict[str, list[str]] = {
     "security": ["security", "guard"],
     "cleaning": ["cleaning", "cleaner", "laundry"],
     "laundry": ["laundry", "dry", "cleaning"],
+    "processing": ["processing", "processor", "manufacturing", "manufacturer"],
     "manufacturer": ["manufacturer", "manufacturing", "factory", "industries", "industrial"],
     "factory": ["factory", "manufacturing", "manufacturer"],
     "export": ["export", "exporter", "exporters", "trading"],

@@ -170,8 +170,10 @@ def test_software_and_web_development_do_not_match_banks_colleges_or_estate_deve
       {'id':'college','name':'Institute of Technology','category':'college university','website':'https://college.example'},
       {'id':'estate','name':'Digital Property Developers','category':'real estate service','website':'https://estate.example'},
       {'id':'software','name':'Modern Software Studio','category':'software development','website':'https://software.example'},
-      {'id':'web','name':'Site Studio','category':'web design','website':'https://web.example'}])
+      {'id':'web','name':'Site Studio','category':'web design','website':'https://web.example'},
+      {'id':'food','name':'Good Food Company','category':'food manufacturer','website':'https://food.example'},
+      {'id':'diner','name':'Good Food Restaurant','category':'restaurant','website':'https://diner.example'}])
     assert {r['name'] for r in db.search_page('software development')['rows']}=={'Modern Software Studio'}
     web={r['name'] for r in db.search_page('web developers')['rows']}
     assert web=={'Modern Software Studio','Site Studio'}
-    assert db.search_page('food processing')['total']==0
+    assert [r['name'] for r in db.search_page('food processing')['rows']]==['Good Food Company']
