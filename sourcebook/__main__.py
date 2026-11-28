@@ -88,7 +88,7 @@ def main() -> None:
         if a.coverage:
             from .coverage import grow as grow_coverage,counts,publish_report
             meta=__import__('sourcebook.collect.overture',fromlist=['pool_metadata']).pool_metadata(pool)
-            if not pool.exists() or meta.get('version')!=2 or _t.time()-pool.stat().st_mtime>35*86400:
+            if not pool.exists() or meta.get('version')!=3 or _t.time()-pool.stat().st_mtime>35*86400:
                 publish_report(db,counts(db),{},'preparing',a.per_sector,reason='preparing_source',max_db_mb=a.max_db_mb)
                 build_pool(pool,source=a.source,per_sector=a.per_sector)
             if a.prepare_only:

@@ -25,7 +25,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: sourcebook-crawler-worldwide-v2
+  group: sourcebook-crawler-worldwide-v3
   cancel-in-progress: false
 jobs:
   crawl:
@@ -48,7 +48,7 @@ jobs:
           path: |
             .cache/overture-sector-pool.parquet
             .cache/overture-sector-pool.json
-          key: overture-sector-pool-v2-${{ steps.month.outputs.m }}
+          key: overture-sector-pool-v3-${{ steps.month.outputs.m }}
       - name: Prepare balanced country and sector sources
         timeout-minutes: 25
         env:
@@ -62,7 +62,7 @@ jobs:
           path: |
             .cache/overture-sector-pool.parquet
             .cache/overture-sector-pool.json
-          key: overture-sector-pool-v2-${{ steps.month.outputs.m }}
+          key: overture-sector-pool-v3-${{ steps.month.outputs.m }}
       - name: Balanced worldwide coverage (100 businesses per country and sector)
         env:
           DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}

@@ -48,8 +48,8 @@ def _columns(con, source: str) -> set[str]:
 def _select(cols: set[str]) -> str:
     """The SELECT list, tolerant of schema versions (basic_category/taxonomy since 2026-09, categories before)."""
     if "basic_category" in cols:
-        cat = "basic_category"
-        alts = "taxonomy.hierarchy" if "taxonomy" in cols else "NULL"
+        cat = "COALESCE(taxonomy.primary,basic_category)" if "taxonomy" in cols else "basic_category"
+        alts = "list_distinct(list_concat(taxonomy.hierarchy,taxonomy.alternates,[basic_category]))" if "taxonomy" in cols else "NULL"
     else:
         cat = "categories.primary"
         alts = "categories.alternate" if "categories" in cols else "NULL"
@@ -92,7 +92,7 @@ def build_pool(out: Path, per_country: int = 4000, source: str | None = None, lo
     out.parent.mkdir(parents=True, exist_ok=True)
     con.execute(sql)
     stats = con.execute(f"SELECT count(*), count(DISTINCT cc) FROM read_parquet('{out}')").fetchone()
-    meta = {"release": release, "rows": int(stats[0]), "countries": int(stats[1]), "version":2 if per_sector else 1, "per_sector":per_sector}
+    meta = {"release": release, "rows": int(stats[0]), "countries": int(stats[1]), "version":3 if per_sector else 1, "per_sector":per_sector}
     out.with_suffix(".json").write_text(json.dumps(meta))
     log(f"Overture pool: {meta['rows']:,} places in {meta['countries']} countries", flush=True)
     return meta

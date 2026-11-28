@@ -13,7 +13,7 @@ def make_release(path, per=30):
         'gers-' || cc || '-' || i AS id,
         {'primary': CASE WHEN i % 3 = 0 THEN 'Good Health Pharmacy ' || i ELSE 'Star Bank Branch ' || i END} AS names,
         CASE WHEN i % 3 = 0 THEN 'pharmacy' ELSE 'bank_credit_union' END AS basic_category,
-        {'primary': 'x', 'hierarchy': ['health', 'pharmacy'], 'alternates': ['x']} AS taxonomy,
+        {'primary': CASE WHEN i % 3 = 0 THEN 'pharmacy' ELSE 'bank_credit_union' END, 'hierarchy': CASE WHEN i % 3 = 0 THEN ['health','pharmacy'] ELSE ['finance','bank_credit_union'] END, 'alternates': []::VARCHAR[]} AS taxonomy,
         [{'freeform': i || ' Main St', 'locality': 'Accra', 'postcode': NULL, 'region': 'GA', 'country': cc}] AS addresses,
         CASE WHEN i % 2 = 0 THEN ['https://example' || i || '.com'] ELSE NULL END AS websites,
         ['+233 20 000 ' || i] AS phones, NULL::VARCHAR[] AS emails, ['https://facebook.com/p' || i] AS socials,
@@ -56,7 +56,7 @@ def test_sector_pool_fills_every_available_country_sector_and_reports_shortages(
     src=tmp_path/'sectors-release.parquet';make_release(src)
     pool=tmp_path/'sector-pool.parquet'
     meta=overture.build_pool(pool,source=str(src),per_sector=5,log=lambda *a,**kw:None)
-    assert meta['version']==2 and meta['rows']==30
+    assert meta['version']==3 and meta['rows']==30
     assert len(overture.sector_counts(pool))==6
     db=DB(tmp_path/'sector.db')
     result=coverage.grow(db,pool,target=100,per_sector=5,max_db_mb=0,log=lambda *a,**kw:None)
@@ -90,5 +90,19 @@ def test_prepare_pool_can_be_cached_before_importing(tmp_path,monkeypatch):
     pool=tmp_path/'prepared.parquet';database=tmp_path/'prepared.db'
     monkeypatch.setattr(sys,'argv',['sourcebook','--db',str(database),'places','--coverage','--prepare-only','--source',str(src),'--pool',str(pool),'--per-sector','5'])
     main()
-    assert overture.pool_metadata(pool)['version']==2
+    assert overture.pool_metadata(pool)['version']==3
     assert DB(database).entity_count()==0
+
+
+def test_detailed_taxonomy_keeps_software_companies_out_of_generic_offices(tmp_path):
+    src=tmp_path/'base.parquet';make_release(src)
+    detailed=tmp_path/'detailed.parquet'
+    with duckdb.connect() as con:
+        con.execute(f"CREATE TABLE details AS SELECT * FROM read_parquet('{src}')")
+        con.execute("UPDATE details SET basic_category='corporate_or_business_office', taxonomy={'primary':'software_development','hierarchy':['businesses_and_services','software_development'],'alternates':[]::VARCHAR[]}")
+        con.execute(f"COPY details TO '{detailed}' (FORMAT parquet)")
+    pool=tmp_path/'detailed-pool.parquet'
+    overture.build_pool(pool,source=str(detailed),per_sector=5,log=lambda *a,**kw:None)
+    assert overture.sector_counts(pool)=={('GH','software'):5,('KE','software'):5,('US','software'):5}
+    row=overture.take_sector(pool,'US','software',0,1)[0]
+    assert row['category']=='software_development'

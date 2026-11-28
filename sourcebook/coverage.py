@@ -38,7 +38,7 @@ SECTORS = [
  ('hardware','Hardware and building supplies',r'hardware|building.supp|building.material|lumber|do.it.yourself'),
  ('construction','Construction and trades',r'construction|contractor|plumb|electrician|roof|building.service'),
  ('agriculture','Agriculture',r'agricultur|farm|agrarian|seed|fertili|agro'),
- ('manufacturing','Manufacturing',r'manufactur|factor|industrial|works'),
+ ('manufacturing','Manufacturing',r'manufactur|factor|industrial|works|food.process|food.manuf|beverage.produc|bottling|rice.mill|cocoa.process|palm.oil'),
  ('printing','Printing',r'print|copy.shop|sign.mak'),
  ('wholesale','Wholesale and distribution',r'wholesale|distribut|import.export'),
  ('cleaning','Cleaning and laundry',r'cleaning|laundry|dry.clean'),
@@ -64,7 +64,7 @@ def counts(db):
     for row in rows:
         cc,products,n=row[0],row[1],row[2]
         values=json.loads(products or '[]')
-        sector=sector_for(values[0] if values else '')
+        sector=sector_for(' '.join(values))
         out[(cc,sector)]=out.get((cc,sector),0)+n
     return out
 
@@ -93,7 +93,7 @@ def grow(db,pool,target=20000,per_sector=100,seconds=1500,max_db_mb=420,log=prin
         if added>=target: reason='run_target';break
         if max_db_mb and size>=max_db_mb*1024*1024: reason='storage_limit';limited=True;break
         need=max(0,per_sector-have.get((cc,sector),0))
-        cursor_key='sector_cursor:'+release+':'+cc+':'+sector
+        cursor_key='sector_cursor:v3:'+release+':'+cc+':'+sector
         cursor=int(cursors.get(cursor_key,'0'))
         while need and cursor<available[(cc,sector)] and added<target and time.monotonic()<end:
             rows=list(overture.take_sector(pool,cc,sector,cursor,min(need,target-added,50)))
