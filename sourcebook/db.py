@@ -596,8 +596,9 @@ class DB:
         if sort == 'relevance' and len(groups) == 1:
             # A bank category is a closer match than a school merely named "Banking College".
             terms = list(dict.fromkeys(groups[0]))[:8]
-            order += "CASE WHEN (" + " OR ".join("lower(e.products) LIKE ?" for _ in terms) + ") THEN 0 ELSE 1 END, "
-            category_args = ['%"' + term + '%' for term in terms]
+            primary = groups[0][0]
+            order += "CASE WHEN (lower(e.products) LIKE ? OR lower(e.products) LIKE ? OR lower(d.title) LIKE ?) THEN 0 WHEN (" + " OR ".join("lower(e.products) LIKE ?" for _ in terms) + ") THEN 1 ELSE 2 END, "
+            category_args = ['%"'+primary+'"%', '%"'+primary+' %', primary+' %', *['%"' + term + '%' for term in terms]]
         order += "(CASE WHEN e.website<>'' THEN 0 ELSE 1 END), rank DESC, lower(e.name)"
         for mode in ("and", "or") if len(groups) > 1 else ("and",):
             with self.conn() as c:

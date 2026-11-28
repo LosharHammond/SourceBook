@@ -112,3 +112,15 @@ def test_country_facets_can_clear_a_country_written_in_the_query(tmp_path):
         assert params['q']==['cafes'] and 'in' not in params
         assert params['online']==['1'] and params['sort']==['recent']
         assert 'in Ghana' not in BeautifulSoup(c.get(link).text,'html.parser').h1.get_text()
+
+
+def test_topic_pages_rank_real_banks_above_financial_consultants_and_colleges(tmp_path):
+    db=DB(tmp_path/'bank-topic.db')
+    catalog.ingest_places(db,'GH',[
+        {'id':'academy','name':'Banking College','category':'college university','website':'https://college.example'},
+        {'id':'consultant','name':'Finance Consulting','category':'financial service','website':'https://consultant.example'}])
+    db.upsert_dataset('bank-in-ghana','Bank in Ghana','','GH',{})
+    db.set_status('bank-in-ghana','discovered')
+    db.upsert_entity('bank-in-ghana','GCB Bank',website='https://gcb.example')
+    db.reindex('bank-in-ghana')
+    assert db.search_page('banks',country='GH')['rows'][0]['name']=='GCB Bank'
