@@ -19,6 +19,9 @@ import sqlite3
 import time
 import unicodedata
 from contextlib import contextmanager
+from contextvars import ContextVar
+from collections import OrderedDict
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -40,6 +43,8 @@ CREATE TABLE IF NOT EXISTS facts (
   observed_at REAL NOT NULL, UNIQUE(entity, field, value, source_url)
 );
 CREATE INDEX IF NOT EXISTS facts_entity ON facts(entity, field);
+CREATE INDEX IF NOT EXISTS facts_gaps ON facts(value, entity) WHERE field='gap';
+CREATE INDEX IF NOT EXISTS entities_visible_name ON entities(dataset, lower(name), id) WHERE hidden=0;
 CREATE TABLE IF NOT EXISTS corrections (
   id INTEGER PRIMARY KEY AUTOINCREMENT, entity TEXT, dataset TEXT, kind TEXT NOT NULL,
   field TEXT DEFAULT '', value TEXT DEFAULT '', evidence_url TEXT DEFAULT '', message TEXT DEFAULT '',
@@ -132,7 +137,7 @@ def compact_facts(e: dict[str, Any]) -> list[dict[str, Any]]:
            else "https://docs.overturemaps.org/guides/places/")
     when = e.get("updated_at") or e.get("created_at") or 0
     return [{"id": 0, "entity": e["id"], "field": k, "value": v, "source_url": url, "source_type": src_type, "observed_at": when}
-            for k, v in extra.items() if k != "src" and v]
+            for k, v in extra.items() if k != "src" and not k.startswith("_") and v]
 
 
 def compact_description(e: dict[str, Any]) -> str:
@@ -156,7 +161,7 @@ def default_path() -> Path:
 STOP = {"in", "the", "of", "and", "for", "a", "an", "to", "near", "suppliers", "supplier", "companies", "company", "list", "who"}
 
 
-SCHEMA_VERSION = "5"   # raise when SCHEMA or MIGRATIONS change, so PostgreSQL re-applies them once
+SCHEMA_VERSION = "6"   # raise when SCHEMA or MIGRATIONS change, so PostgreSQL re-applies them once
 
 
 def pg_schema_sql() -> str:
@@ -226,6 +231,8 @@ class _PgConn:
 
 class DB:
     def __init__(self, path: Path | str | None = None, url: str | None = None) -> None:
+        self._request_conn = ContextVar(f"sourcebook_connection_{id(self)}", default=None)
+        self._search_cache = OrderedDict()
         self.url = url if url is not None else (os.environ.get("DATABASE_URL") if path is None else None)
         self.pg = bool(self.url)
         self.path = "" if self.pg else str(path or default_path())
@@ -245,29 +252,44 @@ class DB:
         if not re.fullmatch(r"[a-z_][a-z0-9_]{0,40}", schema):
             raise ValueError("DATABASE_SCHEMA may only use a-z, 0-9 and _")
 
-        def configure(conn: Any) -> None:
-            # Supabase publishes the public schema through its REST API, so Sourcebook's tables live in their own schema.
-            conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"; SET search_path TO "{schema}", public; SET client_encoding TO \'UTF8\'')
-            conn.commit()
-
         self._schema = schema
         key = f"{self.url}|{schema}"
         if key not in _pools:
             _pools[key] = ConnectionPool(self.url, min_size=0, max_size=int(os.environ.get("DATABASE_POOL_MAX", "3")),
-                                         configure=configure, max_idle=120, timeout=30, open=True,
-                                         kwargs={"prepare_threshold": None, "connect_timeout": 10}, check=ConnectionPool.check_connection)
+                                         max_idle=120, timeout=10, open=True,
+                                         kwargs={"prepare_threshold": None, "connect_timeout": 8})
         self._pool = _pools[key]
+        # Warm and cold requests only read the version. DDL and the advisory lock belong to upgrades.
+        from psycopg.errors import UndefinedTable
+        try:
+            with self.conn() as c:
+                row = c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+                if row and row[0] == SCHEMA_VERSION:
+                    return
+        except UndefinedTable:
+            pass
         with self.conn() as c:
             c.execute("SELECT pg_advisory_xact_lock(4207)")
-            c.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
-            r = c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-            if not r or r[0] != SCHEMA_VERSION:
-                c.executescript(pg_schema_sql())
-                c.execute("INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                          (SCHEMA_VERSION,))
+            c.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+            c.executescript(pg_schema_sql())
+            c.execute("INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (SCHEMA_VERSION,))
+
+    @contextmanager
+    def session(self):
+        """One short transaction per synchronous page, rather than reconnecting for every helper."""
+        with self.conn() as c:
+            token = self._request_conn.set(c)
+            try:
+                yield c
+            finally:
+                self._request_conn.reset(token)
 
     @contextmanager
     def conn(self) -> Iterator[Any]:
+        active = self._request_conn.get()
+        if active is not None:
+            yield active
+            return
         if self.pg:
             with self._pool.connection() as raw:   # commits on success, rolls back on error
                 # per transaction too, so Supabase's transaction pooler (port 6543, for many simultaneous visitors) works
@@ -419,6 +441,7 @@ class DB:
         return e
 
     def hide(self, entity: str) -> None:
+        self._search_cache.clear()
         with self.conn() as c:
             c.execute("UPDATE entities SET hidden=1, updated_at=? WHERE id=?", (time.time(), entity))
             c.execute("DELETE FROM search WHERE entity=?", (entity,))
@@ -430,9 +453,83 @@ class DB:
                 c.execute("DELETE FROM search WHERE entity=?", (eid,))
                 c.execute("DELETE FROM entities WHERE id=?", (eid,))
 
+
+    def listing_condition(self, scope="businesses"):
+        if scope == "all":
+            return "1=1"
+        return """(e.dataset NOT LIKE 'registered-businesses-%'
+             AND NOT (COALESCE(e.website,'')='' AND COALESCE(e.extra,'')=''
+                      AND EXISTS (SELECT 1 FROM facts legal WHERE legal.entity=e.id AND legal.source_type='gleif')
+                      AND NOT EXISTS (SELECT 1 FROM facts evidence WHERE evidence.entity=e.id AND evidence.source_type NOT IN ('gleif','check')))
+             AND NOT EXISTS (SELECT 1 FROM facts closed WHERE closed.entity=e.id AND closed.field='operating_status'
+                              AND closed.value IN ('closed','permanently_closed','temporarily_closed','dissolved'))
+             AND e.extra NOT LIKE '%permanently_closed%' AND e.extra NOT LIKE '%temporarily_closed%')"""
+
+    def home_directory(self):
+        with self.conn() as c:
+            rows=c.execute("""SELECT d.slug,d.title,d.country,d.status,d.built_at,COUNT(e.id) AS n,
+                         COALESCE(SUM(CASE WHEN e.created_at>=? THEN 1 ELSE 0 END),0) AS today
+                         FROM datasets d JOIN entities e ON e.dataset=d.slug AND e.hidden=0 AND e.demo=0
+                         WHERE d.status IN ('published','discovered') AND """+self.listing_condition()+
+                         " GROUP BY d.slug,d.title,d.country,d.status,d.built_at", (int(time.time()//86400)*86400,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def _contact_condition(self, field):
+        if field not in CONTACT_FIELDS:
+            return "1=0"
+        direct = "e.website<>'' OR " if field == "website" else ""
+        return "("+direct+"e.extra LIKE '%\""+field+"\":%' OR EXISTS (SELECT 1 FROM facts cf WHERE cf.entity=e.id AND cf.field='"+field+"'))"
+
+    def entity_page(self, dataset, filters=None, page=1, per_page=50):
+        """Bounded country/topic pages: filter and page in SQL, fetch facts only for displayed rows."""
+        filters=filters or {}; page=max(1,int(page)); per_page=min(100,max(1,int(per_page)))
+        base=" FROM entities e WHERE e.dataset=? AND e.hidden=0"
+        args=[dataset]; clauses=[]
+        if filters.get('city'): clauses.append('lower(e.city)=lower(?)');args.append(filters['city'])
+        if filters.get('product'): clauses.append('e.products LIKE ?');args.append('%'+json.dumps(filters['product'])[1:-1]+'%')
+        if filters.get('q'): clauses.append("lower(e.name || ' ' || e.products || ' ' || e.description) LIKE ?");args.append('%'+filters['q'].lower()+'%')
+        if filters.get('channel'): clauses.append(self._contact_condition(filters['channel']))
+        if filters.get('lacks'): clauses.append("EXISTS (SELECT 1 FROM facts gf WHERE gf.entity=e.id AND gf.field='gap' AND gf.value LIKE ?)");args.append(filters['lacks']+': %')
+        where=base+((' AND '+' AND '.join(clauses)) if clauses else '')
+        with self.conn() as c:
+            total=c.execute('SELECT COUNT(*)'+where,args).fetchone()[0]
+            raw=c.execute('SELECT e.*'+where+' ORDER BY lower(e.name), e.id LIMIT ? OFFSET ?',[*args,per_page,(page-1)*per_page]).fetchall()
+            rows=self._batch_entities(c,raw)
+            all_total=c.execute('SELECT COUNT(*)'+base,[dataset]).fetchone()[0]
+            cities=[r[0] for r in c.execute('SELECT DISTINCT e.city'+base+" AND e.city<>'' ORDER BY e.city",[dataset])]
+            products=sorted({p for r in c.execute('SELECT DISTINCT e.products'+base,[dataset]) for p in json.loads(r[0] or '[]')})
+            counts={field:c.execute('SELECT COUNT(*)'+base+' AND '+self._contact_condition(field),[dataset]).fetchone()[0] for field in ('phone','email','whatsapp','telegram')}
+            gaps=c.execute("SELECT f.value,COUNT(DISTINCT f.entity) FROM facts f JOIN entities e ON e.id=f.entity WHERE e.dataset=? AND e.hidden=0 AND f.field='gap' GROUP BY f.value",[dataset]).fetchall()
+            gap_counts={}
+            for r in gaps:
+                code=r[0].split(':',1)[0];gap_counts[code]=gap_counts.get(code,0)+r[1]
+        return dict(rows=rows,total=all_total,filtered_total=total,page=page,per_page=per_page,cities=cities,products=products,counts=counts,gap_counts=gap_counts)
+
+    def _batch_entities(self,c,raw):
+        by={}; ids=[r['id'] for r in raw]
+        if ids:
+            marks=','.join('?' for _ in ids)
+            for f in c.execute(f'SELECT * FROM facts WHERE entity IN ({marks}) ORDER BY field,observed_at DESC',ids):
+                by.setdefault(f['entity'],[]).append(dict(f))
+        return [self._entity(dict(r),by.get(r['id'],[])) for r in raw]
+
+    def opportunity_page(self,lacks,country='',kind='',channel='',limit=200):
+        base=" FROM entities e JOIN datasets d ON d.slug=e.dataset WHERE e.hidden=0 AND d.status IN ('published','discovered') AND EXISTS (SELECT 1 FROM facts f WHERE f.entity=e.id AND f.field='gap' AND f.value LIKE ?)"
+        args=[lacks+': %']
+        if country:base+=' AND d.country=?';args.append(country)
+        if channel:base+=' AND '+self._contact_condition(channel)
+        if kind:
+            base+=" AND lower(e.name || ' ' || e.products || ' ' || d.title) LIKE ?";args.append('%'+kind.lower().rstrip('s')+'%')
+        with self.conn() as c:
+            total=c.execute('SELECT COUNT(*)'+base,args).fetchone()[0]
+            raw=c.execute('SELECT e.*'+base+' ORDER BY lower(e.name),e.id LIMIT ?',[*args,limit]).fetchall()
+            rows=self._batch_entities(c,raw)
+        return rows,total
+
     # ------------------------------------------------------------------ search
     def index_entities(self, ids: list[str]) -> None:
         """Add or refresh the search entries of these businesses only (fast for big imports)."""
+        self._search_cache.clear()
         if not ids:
             return
         with self.conn() as c:
@@ -451,6 +548,7 @@ class DB:
                                   (r["id"], r["dataset"], r["name"], r["city"], " ".join(json.loads(r["products"] or "[]")), r["description"]))
 
     def reindex(self, dataset: str) -> None:
+        self._search_cache.clear()
         with self.conn() as c:
             c.execute("DELETE FROM search WHERE dataset=?", (dataset,))
             if self.pg:
@@ -468,34 +566,48 @@ class DB:
                               (r["id"], dataset, r["name"], r["city"], products, r["description"]))
 
     def search(self, query: str, limit: int = 50, published_only: bool = True, country: str | None = None) -> list[dict[str, Any]]:
-        return self.search_page(query, country=country, per_page=limit, published_only=published_only)["rows"]
+        return self.search_page(query, country=country, per_page=limit, published_only=published_only, scope="all")["rows"]
 
     def search_page(self, query: str, country: str | None = None, page: int = 1, per_page: int = 25,
-                    published_only: bool = True) -> dict[str, Any]:
+                    published_only: bool = True, scope: str = "businesses", sort: str = "relevance", city: str = "", online: bool = False) -> dict[str, Any]:
         """Every saved business matching the words, across all pages. Words are singularised and widened with synonyms; all
         words must match, and if nothing does, any word may. Returns rows, total and a per-country breakdown."""
         from .textsearch import concepts, fts5_query, pg_tsquery
         groups = concepts(query)
         empty = {"rows": [], "total": 0, "countries": [], "relaxed": False, "page": page, "per_page": per_page}
-        if not groups:
+        if not groups and not query.strip():
             return empty
         page, per_page = max(1, int(page)), max(1, min(100, int(per_page)))
-        status = "(d.status IN ('published','discovered') OR ?=0)"
+        cache_key=(query,country,page,per_page,published_only,scope,sort,city,online)
+        cached=self._search_cache.get(cache_key)
+        if cached and time.monotonic()-cached[0]<30:
+            return deepcopy(cached[1])
+        status = "(d.status IN ('published','discovered') OR ?=0) AND "+self.listing_condition(scope)
+        extra_args=[]
+        if city:
+            status += " AND lower(e.city) LIKE ?"
+            extra_args.append('%'+city.lower()+'%')
+        if online:
+            status += " AND e.website<>''"
+        order = "CASE WHEN lower(e.name)=? THEN 0 ELSE 1 END, "
+        if sort == 'rated': order += 'rating DESC NULLS LAST, reviews DESC, score DESC, '
+        if sort == 'recent': order += 'e.updated_at DESC, '
+        order += "(CASE WHEN e.website<>'' THEN 0 ELSE 1 END), rank DESC, lower(e.name)"
         for mode in ("and", "or") if len(groups) > 1 else ("and",):
             with self.conn() as c:
                 if self.pg:
                     q = pg_tsquery(groups, mode)
                     base = (" FROM search s JOIN entities e ON e.id = s.entity JOIN datasets d ON d.slug = s.dataset"
-                            " WHERE s.doc @@ to_tsquery('simple', ?::text) AND e.hidden=0 AND " + status)
-                    args: list[Any] = [q, int(published_only)]
-                    rank = "ts_rank(s.doc, to_tsquery('simple', ?::text))"
-                    rank_args = [q]
+                            " WHERE "+("s.doc @@ to_tsquery('simple', ?::text) AND " if groups else "")+"e.hidden=0 AND " + status)
+                    args: list[Any] = ([q] if groups else [])+[int(published_only),*extra_args]
+                    rank = "ts_rank(s.doc, to_tsquery('simple', ?::text))" if groups else "0.0"
+                    rank_args = [q] if groups else []
                 else:
                     q = fts5_query(groups, mode)
                     base = (" FROM search s JOIN entities e ON e.id = s.entity JOIN datasets d ON d.slug = s.dataset"
-                            " WHERE search MATCH ? AND e.hidden=0 AND " + status)
-                    args = [q, int(published_only)]
-                    rank = "-bm25(search)"
+                            " WHERE "+("search MATCH ? AND " if groups else "")+"e.hidden=0 AND " + status)
+                    args = ([q] if groups else [])+[int(published_only),*extra_args]
+                    rank = "-bm25(search)" if groups else "0.0"
                     rank_args = []
                 facet = c.execute("SELECT d.country AS country, COUNT(*) AS n" + base + " GROUP BY d.country ORDER BY n DESC", args).fetchall()
                 countries = [{"code": r["country"], "n": int(r["n"])} for r in facet if r["country"]]
@@ -507,7 +619,7 @@ class DB:
                     return {**empty, "countries": countries}
                 rows = c.execute(
                     "SELECT e.id AS entity, e.dataset, e.slug, e.name, e.city, e.region, e.products, e.description, e.website, e.lat, e.lon,"
-                    " e.extra, d.status AS dataset_status, d.country, d.title AS dataset_title,"
+                    " e.extra, e.updated_at, d.status AS dataset_status, d.country, d.title AS dataset_title,"
                     " (SELECT value FROM facts f WHERE f.entity=e.id AND f.field='phone' LIMIT 1) AS phone,"
                     " (SELECT value FROM facts f WHERE f.entity=e.id AND f.field='email' LIMIT 1) AS email,"
                     " (SELECT value FROM facts f WHERE f.entity=e.id AND f.field='whatsapp' LIMIT 1) AS whatsapp,"
@@ -515,8 +627,8 @@ class DB:
                     " (SELECT COUNT(*) FROM business_reviews r WHERE r.entity=e.id AND r.hidden=0) AS reviews,"
                     " (SELECT COALESCE(SUM(value),0) FROM business_votes v WHERE v.entity=e.id) AS score, "
                     + rank + " AS rank" + base + cwhere +
-                    " ORDER BY rank DESC, (CASE WHEN e.website<>'' THEN 0 ELSE 1 END), lower(e.name) LIMIT ? OFFSET ?",
-                    [*rank_args, *args, *cargs, per_page, (page - 1) * per_page]).fetchall()
+                    " ORDER BY "+order+" LIMIT ? OFFSET ?",
+                    [*rank_args, *args, *cargs, query.lower(), per_page, (page - 1) * per_page]).fetchall()
             out = []
             for r in rows:
                 d = dict(r)
@@ -529,7 +641,10 @@ class DB:
                     d[k] = d.get(k) or extra.get(k)
                 d["rating"] = round(float(d["rating"]), 1) if d.get("rating") is not None else None
                 out.append(d)
-            return {"rows": out, "total": total, "countries": countries, "relaxed": mode == "or", "page": page, "per_page": per_page}
+            result={"rows": out, "total": total, "countries": countries, "relaxed": mode == "or", "page": page, "per_page": per_page}
+            self._search_cache[cache_key]=(time.monotonic(),deepcopy(result))
+            while len(self._search_cache)>128: self._search_cache.popitem(last=False)
+            return result
         return empty
 
     # ------------------------------------------------------------------ corrections
@@ -859,10 +974,12 @@ class DB:
         if rating not in range(1, 6) or not 10 <= len(body.strip()) <= 2000:
             raise ValueError("Choose 1 to 5 stars and write a review of 10 to 2,000 characters.")
         now = time.time()
+        self._search_cache.clear()
         with self.conn() as c:
             c.execute("INSERT INTO business_reviews(entity,user_id,rating,body,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(entity,user_id) DO UPDATE SET rating=excluded.rating, body=excluded.body, updated_at=excluded.updated_at", (entity,user_id,rating,body.strip(),now,now))
 
     def vote_business(self, entity: str, user_id: int, value: int) -> None:
+        self._search_cache.clear()
         if value not in (-1, 0, 1):
             raise ValueError("Choose recommend, do not recommend, or remove vote.")
         with self.conn() as c:

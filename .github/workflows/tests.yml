@@ -12,3 +12,24 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt -r requirements-crawler.txt pytest
       - run: python -m pytest -q
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: sourcebook_test
+          POSTGRES_PASSWORD: local_ci_only
+          POSTGRES_DB: sourcebook_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      SOURCEBOOK_OFFLINE: '1'
+      SOURCEBOOK_TEST_PG: postgresql://sourcebook_test:local_ci_only@localhost:5432/sourcebook_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -r requirements.txt -r requirements-crawler.txt pytest
+      - run: python -m pytest -q

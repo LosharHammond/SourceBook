@@ -50,14 +50,14 @@
     </form>
     <div class="export">
       <h2>Download</h2>
-      <p class="muted">{% if query %}Downloads include only the {{ rows|length }} filtered businesses.{% else %}All {{ total }} businesses, with sources.{% endif %}</p>
+      <p class="muted">{% if query %}Downloads include only the {{ filtered_total }} filtered businesses.{% else %}All {{ total }} businesses, with sources.{% endif %}</p>
       <a class="btn" href="/d/{{ d.slug }}.csv{% if query %}?{{ query }}{% endif %}" download>CSV</a>
       <a class="btn" href="/d/{{ d.slug }}.json{% if query %}?{{ query }}{% endif %}" download>JSON</a>
       <p class="fine">Includes OpenStreetMap data (ODbL): keep the attribution and share-alike notice included in each file.</p>
     </div>
   </aside>
   <div class="results">
-    <p class="count">{% if query %}{{ rows|length }} of {{ total }} businesses{% else %}{{ total }} businesses{% endif %}</p>
+    <p class="count">{{ filtered_total }} matching businesses · showing {{ rows|length }} · page {{ page }} of {{ pages }}</p>
     {% if rows %}
     <table class="table">
       <thead><tr><th scope="col">Business</th><th scope="col">Supplies</th><th scope="col">Contacts published</th><th scope="col">Needs or doesn’t have</th><th scope="col">Checked</th></tr></thead>
@@ -76,6 +76,11 @@
     {% else %}
     <div class="empty"><h3>No businesses match these filters</h3><p><a href="/d/{{ d.slug }}">Clear the filters</a> to see all {{ total }}.</p></div>
     {% endif %}
+    {% if pages > 1 %}<nav class="pager" aria-label="Business pages">
+      {% if page > 1 %}<a class="btn" href="?{{ query }}&page={{ page-1 }}">Previous</a>{% endif %}
+      <span>Page {{ page }} of {{ pages }}</span>
+      {% if page < pages %}<a class="btn" href="?{{ query }}&page={{ page+1 }}">Next</a>{% endif %}
+    </nav>{% endif %}
     <details class="method">
       <summary>How this page was made</summary>
       <p>Businesses come from Wikidata, the GLEIF register of legal entities, web search results confirmed on the business's own website, and OpenStreetMap places in {{ definition.country_name or d.country }} whose map tags or names match this page's keywords ({{ (definition.keywords or definition.relevance_keywords or [])|join(", ") }}), plus a list of business websites added by the page's editor. Each business's own website is read (home, contact and about pages only, following robots.txt) for the products and contacts it publishes. Businesses with no sign of the page's products or keywords are left out.</p>

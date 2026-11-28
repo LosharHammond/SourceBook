@@ -153,7 +153,7 @@ def kenuxa_apps() -> list[dict[str, Any]]:
         return _apps_cache["apps"]
     apps = FALLBACK_APPS
     base, anon = setting("KENUXA_SUPABASE_URL").rstrip("/"), setting("KENUXA_SUPABASE_ANON_KEY")
-    if base and anon and os.environ.get("SOURCEBOOK_OFFLINE") != "1":
+    if base and anon and os.environ.get("SOURCEBOOK_DYNAMIC_APPS") == "1" and os.environ.get("SOURCEBOOK_OFFLINE") != "1":
         try:
             r = httpx.get(f"{base}/rest/v1/kenuxa_apps", params={"select": "client_id,name,home_url,icon_url,sort", "active": "eq.true", "order": "sort"},
                           headers={"apikey": anon, "authorization": f"Bearer {anon}"}, timeout=4)

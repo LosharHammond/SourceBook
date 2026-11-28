@@ -164,6 +164,9 @@ def ingest_places(db: DB, country: str, rows: list[dict]) -> int:
         sfield = next((f for dom, f in SOCIAL_FIELDS if dom in social.lower()), "")
         extra = {"src": "overture", "phone": (r.get("phone") or "").strip(), "email": (r.get("email") or "").strip(),
                  "website": website, "address": address}
+        if r.get('status'): extra['_status']=str(r['status'])
+        if r.get('confidence') is not None: extra['_confidence']=str(r['confidence'])
+        if r.get('source_release'): extra['_release']=str(r['source_release'])
         if sfield:
             extra[sfield] = social
         extra = {k: v[:300] for k, v in extra.items() if v}

@@ -10,7 +10,7 @@ import unicodedata
 
 STOP = {"in", "the", "of", "and", "for", "a", "an", "to", "near", "suppliers", "supplier", "companies", "company", "list", "who",
         "find", "show", "me", "all", "best", "top", "some", "any", "with", "at", "from", "around", "businesses", "business",
-        "services", "service", "shops", "shop", "store", "stores", "providers", "provider", "firms", "firm", "local"}
+        "popular", "current", "latest", "online", "recommended", "rated", "active", "services", "service", "shops", "shop", "store", "stores", "providers", "provider", "firms", "firm", "local"}
 
 # words people type -> words businesses and map categories use
 SYNONYMS: dict[str, list[str]] = {

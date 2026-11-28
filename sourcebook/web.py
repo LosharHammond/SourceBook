@@ -25,6 +25,8 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from functools import wraps
 
 from . import auth
 from .db import DB, SOURCE_LABEL
@@ -214,83 +216,77 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
     # ------------------------------------------------------------------ public pages
     home_cache: dict[str, Any] = {"at": 0.0}
 
-    async def home(request: Request) -> Response:
-        # the counts scan every page; many visitors at once share one result for a minute
-        if time.time() - home_cache["at"] > 60:
-            recent = sorted(db.datasets(status="discovered"), key=lambda d: d["built_at"] or 0, reverse=True)[:8]
-            sets = db.datasets()
-            by_country: dict[str, dict[str, Any]] = {}
+    def home(request: Request) -> Response:
+        if time.monotonic() - home_cache["at"] > 120:
+            sets=db.home_directory()
+            by_country={}
             for d in sets:
-                if not d["country"] or not d["n"]:
-                    continue
-                cur = by_country.setdefault(d["country"], {"title": country_name(d["country"]), "n": 0, "slug": d["slug"], "best": 0})
-                cur["n"] += d["n"]
-                if d["slug"].startswith("businesses-") or (d["n"] > cur["best"] and not cur["slug"].startswith("businesses-")):
-                    cur["slug"], cur["best"] = d["slug"], d["n"]
-            home_cache.update(at=time.time(), datasets=sorted(by_country.values(), key=lambda d: d["title"]), recent=[d for d in recent if d["n"]],
-                              total=db.entity_count(), today=db.new_entities_since(discover.today_start()),
-                              countries=len({d["country"] for d in sets if d["country"]}))
-        c = home_cache
-        return render("home.html", request, datasets=c["datasets"], recent=c["recent"], total=c["total"], today=c["today"],
-                      country_count=len(c["datasets"]))
+                if not d['country'] or not d['n']: continue
+                cur=by_country.setdefault(d['country'], {'title':country_name(d['country']), 'n':0, 'slug':d['slug'], 'best':0})
+                cur['n']+=d['n']
+                if d['slug'].startswith('businesses-') or d['n']>cur['best'] and not cur['slug'].startswith('businesses-'):
+                    cur['slug'],cur['best']=d['slug'],d['n']
+            home_cache.update(at=time.monotonic(), datasets=sorted(by_country.values(),key=lambda d:d['title']),
+                              recent=sorted((d for d in sets if d['status']=='discovered'),key=lambda d:d['built_at'] or 0,reverse=True)[:8],
+                              total=sum(d['n'] for d in sets),today=sum(d['today'] for d in sets))
+        c=home_cache
+        return render('home.html',request,datasets=c['datasets'],recent=c['recent'],total=c['total'],today=c['today'],country_count=len(c['datasets']))
 
-    async def search(request: Request) -> Response:
-        """Saved businesses first (instant, from the whole database), then live collection for more in the background."""
-        import asyncio
-        q = request.query_params.get("q", "").strip()[:200]
-        picked = request.query_params.get("in", "").upper()
-        picked = picked if picked in dict(countries()) else ""
-        lens = request.query_params.get("lens", "mixed")
-        if lens not in leadmod.LENSES:
-            lens = "mixed"
-        try:
-            page = max(1, min(200, int(request.query_params.get("page", "1"))))
-        except ValueError:
-            page = 1
-        user = auth.current_user(request)
-        live = None
-        found = {"rows": [], "total": 0, "countries": [], "relaxed": False, "page": 1, "per_page": 25}
-        what, country = "", picked
+    def search(request: Request) -> Response:
+        """Only saved data on the critical path. Remote discovery starts after the page is visible."""
+        q=request.query_params.get('q','').strip()[:200]
+        picked=request.query_params.get('in','').upper()
+        picked=picked if picked in dict(countries()) else ''
+        lens=request.query_params.get('lens','mixed');lens=lens if lens in leadmod.LENSES else 'mixed'
+        scope='all' if request.query_params.get('scope')=='all' else 'businesses'
+        sort=request.query_params.get('sort','relevance');sort=sort if sort in ('relevance','rated','recent') else 'relevance'
+        online=request.query_params.get('online')=='1'
+        try: page=max(1,min(200,int(request.query_params.get('page','1'))))
+        except ValueError: page=1
+        found={'rows':[],'total':0,'countries':[],'relaxed':False,'page':page,'per_page':25}
+        what,country,live='',picked,None
         if q:
-            parsed = discover.parse_search(q, None)
-            what = parsed["what"] or q
-            country = parsed["country"] if parsed["named_country"] else picked
-            found = db.search_page(what, country=country or None, page=page, per_page=25)
-            if not found["total"] and parsed["place"]:
-                found = db.search_page(what + " " + parsed["place"], country=country or None, page=page, per_page=25)
-            # live collection needs one country: the one named or picked, else where most saved matches are, else the default
-            # live collection needs one country: the one named or picked; with no country and saved results, saved results are enough
-            live_country = country or (None if found["total"] else default_country)
-            if page == 1 and live_country:
-                try:
-                    p = await asyncio.wait_for(discover.resolve(db, q, live_country), timeout=8)
-                except Exception:  # noqa: BLE001 - a slow town lookup must never block saved results
-                    p = {**discover.parse_search(q, live_country), "place_info": None, "slug": None}
-                    p["slug"] = discover.find_topic(db, p["what"], p["country"], None) if p["country"] and discover.valid_topic(p["what"]) else None
-                if p["slug"] and not discover.needs_run(db, p["slug"]):
-                    db.log_search(q, p["what"], p["country"], p["slug"], False, user["id"] if user else None)
-                    live = {"slug": p["slug"], "what": p["what"], "country": p["country"], "place": p["place_info"], "started": False,
-                            "running": bool(db.jobs(dataset=p["slug"], status=("queued", "running")))}
-                elif discovery_limit.allow(auth.client_ip(request)) or (user or {}).get("role") == "admin":
-                    live = await discover.start_discovery(db, q, live_country, user["id"] if user else None, parsed=p)
-                else:
-                    live = {"started": False, "reason": "limit", "what": p["what"], "country": p["country"]}
-                if live.get("slug"):
-                    live["title"] = (db.dataset(live["slug"]) or {}).get("title", "")
-        pages = max(1, -(-found["total"] // found["per_page"])) if found["total"] else 0
-        monitored = bool(user and live and live.get("slug") and any(m["dataset"] == live["slug"] for m in db.monitors(user["id"])))
-        return render("search.html", request, q=q, what=what, found=found, rows=found["rows"], total=found["total"], page=page,
-                      pages=min(pages, 200), live=live, chosen=picked, country=country, lens=lens, LENSES=leadmod.LENSES,
-                      country_name=country_name, sources=source_list(), monitored=monitored)
+            parsed=discover.parse_search(q,None)
+            what=parsed['what'] or q
+            country=parsed['country'] if parsed['named_country'] else picked
+            found=db.search_page(what,country=country or None,page=page,scope=scope,sort=sort,city=parsed['place'] or '',online=online)
+            if page==1 and discover.valid_topic(what):
+                live={'deferred':True,'slug':'','what':what,'country':country or default_country,'place':None,'started':False,'running':False}
+        pages=min(200,max(1,-(-found['total']//found['per_page']))) if found['total'] else 0
+        return render('search.html',request,q=q,what=what,found=found,rows=found['rows'],total=found['total'],page=page,pages=pages,
+                      live=live,chosen=picked,country=country,lens=lens,LENSES=leadmod.LENSES,country_name=country_name,
+                      sources=source_list(),monitored=False,scope=scope,sort=sort,online=online)
+
+    async def search_start(request: Request) -> Response:
+        import asyncio
+        form=await request.form()
+        if not auth.csrf_ok(request,form): return JSONResponse({'status':'forbidden'},status_code=400)
+        if not discovery_limit.allow(auth.client_ip(request)): return JSONResponse({'status':'limited'},status_code=429)
+        q=str(form.get('q','')).strip()[:200]
+        country=str(form.get('in','')).upper()
+        country=country if country in dict(countries()) else default_country
+        parsed=discover.parse_search(q,country)
+        if not discover.valid_topic(parsed['what']): return JSONResponse({'status':'unclear'})
+        # Town resolution is optional enrichment, never a reason to hold up the results page.
+        try: parsed=await asyncio.wait_for(discover.resolve(db,q,country),timeout=2.5)
+        except Exception: parsed={**parsed,'place_info':None,'slug':None}
+        user=auth.current_user(request)
+        def start():
+            with db.session():
+                return discover.queue_discovery(db,q,parsed,user['id'] if user else None)
+        live=await run_in_threadpool(start)
+        return JSONResponse({'status':'ready' if live.get('slug') else live.get('reason','unavailable'),**live})
 
     def source_list() -> list[str]:
         from .collect import websearch
-        return ["OpenStreetMap", "Wikidata", "the GLEIF company register"] + (["the web"] if websearch.available() else []) + ["business websites"]
+        return ["OpenStreetMap", "Wikidata"] + (["the web"] if websearch.available() else []) + ["business websites"]
 
     def ranked(slug: str, lens: str) -> list[dict[str, Any]]:
-        return leadmod.rank(db.entities(slug), lens)
+        rows=db.entities(slug)
+        rows=[e for e in rows if e.get('website') or not e['facts'] or any(f['source_type'] not in ('gleif','check') for f in e['facts'])]
+        return leadmod.rank(rows, lens)
 
-    async def search_live(request: Request) -> Response:
+    def search_live(request: Request) -> Response:
         slug = request.path_params["slug"]
         d = db.dataset(slug)
         if not d or d["status"] not in ("published", "discovered"):
@@ -307,7 +303,7 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
             progress = (problems[-1] if problems and last["status"] in ("done", "failed") else None) or (found[-1] if found else ("Waiting for a free worker…" if last["status"] == "queued" else "Starting…"))
         rows = ranked(slug, lens)
         tabs = [{"key": k, "label": lbl, "count": sum(1 for r in rows if test(r))} for k, lbl, test in leadmod.TABS]
-        run = f"/search/run/{slug}" if inline and active and active[0]["status"] == "queued" else None
+        run = None  # queued deep enrichment belongs to the scheduled crawler
         return JSONResponse({
             "run": run,
             "status": "running" if active else (last["status"] if last else "idle"),
@@ -355,8 +351,12 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         definition = definition_for(db,slug)
         try:
             import asyncio
-            rows = await asyncio.wait_for(federated.fetch_source(source,definition),timeout=110 if source == "osm" else 50)
-            count = federated.save_results(db,slug,rows)
+            rows = await asyncio.wait_for(federated.fetch_source(source,definition),timeout=12)
+            if source == "gleif":
+                rows = [r for r in rows if r.get("website") or r.get("contacts",{}).get("website")]
+            def save():
+                with db.session(): return federated.save_results(db,slug,rows)
+            count = await run_in_threadpool(save)
             db.set_meta(marker,str(time.time()))
             db.set_meta("live_enrich:"+slug,str(time.time()))
             return JSONResponse({"source":source,"label":federated.PROVIDERS[source],"status":"done","count":count})
@@ -386,27 +386,22 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{slug}-{lens}-leads.csv"'})
 
-    async def dataset(request: Request) -> Response:
-        slug = request.path_params["slug"]
-        for ext in (".csv", ".json"):
-            if slug.endswith(ext):
-                return await export(request, slug[: -len(ext)], ext[1:])
-        d = db.dataset(slug)
-        user = auth.current_user(request)
-        if not can_view(d, user):
-            return not_found(request)
-        all_rows = db.entities(slug)
-        rows, f = visible_rows(slug, request)
-        cities = sorted({r["city"] for r in all_rows if r["city"]})
-        products = sorted({p for r in all_rows for p in r["products"]})
-        counts = {ch: sum(1 for r in all_rows if r["contacts"].get(ch)) for ch in ("phone", "email", "whatsapp", "telegram")}
-        gap_counts = {code: sum(1 for r in all_rows if code in r["gap_codes"]) for code in gapmod.ORDER}
-        query = "&".join(f"{k}={quote(v)}" for k, v in f.items() if v)
-        return render("dataset.html", request, gap_counts=gap_counts, gap_counts_nonzero=[k for k, v in gap_counts.items() if v], d=d, rows=rows, total=len(all_rows), cities=cities, products=products, counts=counts,
-                      f=f, query=query, definition=json.loads(d["definition"] or "{}"), demo=any(r["demo"] for r in all_rows),
-                      manage=can_manage(d, user))
+    def dataset(request: Request) -> Response:
+        slug=request.path_params['slug']
+        for ext in ('.csv','.json'):
+            if slug.endswith(ext): return export(request,slug[:-len(ext)],ext[1:])
+        d=db.dataset(slug); user=auth.current_user(request)
+        if not can_view(d,user): return not_found(request)
+        f={k:request.query_params.get(k,'').strip() for k in ('city','product','channel','q','lacks')}
+        try: page=max(1,int(request.query_params.get('page','1')))
+        except ValueError: page=1
+        result=db.entity_page(slug,f,page=page)
+        query='&'.join(f'{k}={quote(v)}' for k,v in f.items() if v)
+        return render('dataset.html',request,d=d,**result,f=f,query=query,pages=max(1,-(-result['filtered_total']//result['per_page'])),
+                      gap_counts_nonzero=[k for k,v in result['gap_counts'].items() if v],definition=json.loads(d['definition'] or '{}'),
+                      demo=bool(d['demo']),manage=can_manage(d,user))
 
-    async def entity(request: Request) -> Response:
+    def entity(request: Request) -> Response:
         slug, eslug = request.path_params["slug"], request.path_params["entity"]
         d, e = db.dataset(slug), db.entity(slug, eslug)
         user = auth.current_user(request)
@@ -462,7 +457,7 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
                           contact=str(form.get("contact", ""))[:200], is_owner=int(bool(form.get("is_owner"))))
         return RedirectResponse(f"/d/{slug}/{eslug}?sent=1#correct", status_code=303)
 
-    async def export(request: Request, slug: str, fmt: str) -> Response:
+    def export(request: Request, slug: str, fmt: str) -> Response:
         d = db.dataset(slug)
         if not can_view(d, auth.current_user(request)):
             return not_found(request)
@@ -477,26 +472,18 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
                             headers={"Content-Disposition": f'attachment; filename="{slug}-{stamp}.json"'})
         return csv_response(records, f"{slug}-{stamp}.csv")
 
-    async def opportunities(request: Request) -> Response:
+    def opportunities(request: Request) -> Response:
         """Find businesses that lack what you build — and the contacts they publish so you can offer it."""
         user = auth.current_user(request)
         lacks = request.query_params.get("lacks", "")
         country = request.query_params.get("in", "").upper()
         kind = request.query_params.get("kind", "").strip()[:80]
         channel = request.query_params.get("channel", "")
-        pages = [d for d in db.datasets(status=None) if d["status"] in ("published", "discovered") and (not country or d["country"] == country)]
-        if kind:
-            words = [w for w in kind.lower().split() if len(w) > 2]
-            pages = [d for d in pages if any(w.rstrip("s") in d["title"].lower() for w in words)]
-        results, total = [], 0
+        results,total=[],0
         if lacks in gapmod.GAPS:
-            for d in pages:
-                for e in db.entities(d["slug"]):
-                    if lacks in e["gap_codes"] and (not channel or e["contacts"].get(channel)):
-                        total += 1
-                        if len(results) < 200:
-                            results.append((d, e))
-            results.sort(key=lambda de: (-len([c for c in ("whatsapp", "phone", "email") if de[1]["contacts"].get(c)]), de[1]["name"]))
+            rows,total=db.opportunity_page(lacks,country,kind,channel)
+            pages={d['slug']:d for d in db.datasets(status=None)}
+            results=[(pages[e['dataset']],e) for e in rows]
         lists = db.lists(user["id"]) if user else []
         opp_counts = opportunity_counts() if not lacks else {}
         countries_with_pages = sorted({d["country"] for d in db.datasets(status=None) if d["status"] in ("published", "discovered")})
@@ -528,7 +515,7 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
                 records += [record(e, base, d["slug"]) for e in db.entities(d["slug"]) if lacks in e["gap_codes"]]
         return csv_response(records, f"businesses-without-{lacks.replace('_', '-')}.csv")
 
-    async def api_datasets(request: Request) -> Response:
+    def api_datasets(request: Request) -> Response:
         base = site_url(request)
         return JSONResponse([{"slug": d["slug"], "title": d["title"], "count": d["n"], "url": f"{base}/d/{d['slug']}",
                               "json": f"{base}/d/{d['slug']}.json", "csv": f"{base}/d/{d['slug']}.csv"} for d in db.datasets()])
@@ -1000,9 +987,19 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         if run_jobs:
             await runner.stop()
 
+    def database_page(fn):
+        @wraps(fn)
+        def wrapped(request):
+            with db.session():
+                return fn(request)
+        return wrapped
+
+    home,search,search_live,dataset,entity,opportunities,api_datasets = [database_page(fn) for fn in
+        (home,search,search_live,dataset,entity,opportunities,api_datasets)]
+
     routes = [
         Route("/", home), Route("/search", search), Route("/search/live/{slug}", search_live), Route("/search/run/{slug}", search_run, methods=["POST"]),
-        Route("/search/source/{slug}/{source}", search_source, methods=["POST"]), Route("/search/export/{slug}.csv", search_export),
+        Route("/search/source/{slug}/{source}", search_source, methods=["POST"]), Route("/search/start", search_start, methods=["POST"]), Route("/search/export/{slug}.csv", search_export),
         Route("/opportunities", opportunities), Route("/opportunities.csv", opportunities_csv), Route("/api/datasets", api_datasets),
         Route("/signin", signin, methods=["GET", "POST"]), Route("/signup", signup, methods=["GET", "POST"]),
         Route("/signout", signout, methods=["POST"]),

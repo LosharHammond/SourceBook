@@ -24,6 +24,14 @@ SITE_HTML = """<html><head><meta name="description" content="We manufacture PET 
 <p>Our range: PET preforms, closures and shrink film.</p></body></html>"""
 
 
+def start_live(client, page):
+    from html import unescape
+    data={name:unescape(re.search('data-'+attr+'="([^\"]*)"',page).group(1)) for name,attr in [('q','query'),('in','country'),('csrf','csrf')]}
+    response=client.post('/search/start',data=data)
+    assert response.status_code==200,response.text
+    return response.json()['slug']
+
+
 def test_osm_query_and_parse():
     q = osm.build_query("gh", ['["shop"="packaging"]'], "packag")
     assert '"ISO3166-1"="GH"' in q and 'nwr["shop"="packaging"](area.a);' in q
@@ -346,7 +354,7 @@ def test_search_discovers_and_crawler(tmp_path, fake_sources):
     with TestClient(app) as guest:
         html = guest.get("/search?q=cocoa+exporters+ivory+coast").text
         assert 'id="live"' in html
-        slug = re.search(r'data-slug="([^"]+)"', html).group(1)
+        slug = start_live(guest, html)
         assert slug.startswith("cocoa-exporters-in-c")
         assert wait_for(lambda: db.jobs(dataset=slug)[0]["status"] == "done"), db.jobs(dataset=slug)
         data = guest.get(f"/search/live/{slug}").json()
@@ -448,7 +456,7 @@ def test_city_search_world_round_and_monitors(tmp_path, fake_sources):
     with TestClient(app) as c:
         tok = signup(c, "Ama", "ama@example.org")
         html = c.get("/search?q=dentists+in+Austin").text
-        slug = re.search(r'data-slug="([^"]+)"', html).group(1)
+        slug = start_live(c, html)
         assert slug == "dentists-in-austin-united-states", slug
         d = json.loads(db.dataset(slug)["definition"])
         assert d["place"]["area_id"] == 3600113314 and d["country"] == "US" and '["amenity"="dentist"]' in d["osm_selectors"]
@@ -478,11 +486,11 @@ def test_inline_jobs_pause_and_crawler_finishes(tmp_path, fake_sources, monkeypa
     app = create_app(db)
     with TestClient(app) as guest:
         html = guest.get("/search?q=cocoa+exporters+ivory+coast").text
-        slug = re.search(r'data-slug="([^"]+)"', html).group(1)
+        slug = start_live(guest, html)
         _time.sleep(0.5)
         assert db.jobs(dataset=slug)[0]["status"] == "queued"           # nothing runs in the background
         live = guest.get(f"/search/live/{slug}").json()
-        assert live["run"] == f"/search/run/{slug}"
+        assert live["run"] is None  # the browser never launches the deep four-minute job
         assert guest.post(f"/search/run/{slug}").json() == {"ran": True}
         assert db.jobs(dataset=slug)[0]["status"] == "done"
         assert guest.post(f"/search/run/{slug}").json() == {"ran": False}  # nothing left to run

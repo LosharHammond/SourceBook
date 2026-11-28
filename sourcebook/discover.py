@@ -119,6 +119,10 @@ async def start_discovery(db: DB, q: str, default_country: str | None, user_id: 
                           parsed: dict[str, Any] | None = None) -> dict[str, Any]:
     """Called by the search page. Returns what happened so the page can show it."""
     p = parsed or await resolve(db, q, default_country)
+    return queue_discovery(db,q,p,user_id)
+
+
+def queue_discovery(db: DB, q: str, p: dict, user_id: int | None = None) -> dict:
     what, country, place = p["what"], p["country"], p["place_info"]
     if not country or not valid_topic(what):
         db.log_search(q, None, None, None, False, user_id)

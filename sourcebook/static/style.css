@@ -394,3 +394,5 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--straw)!i
 .country-list a:hover{background:#F7F8FC;color:var(--dusk-2)}
 .country-list b{color:var(--muted);font-weight:600}
 .small-h{font-size:.95rem;font-weight:500;margin-left:8px}
+
+.search-options{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:16px 0}.search-options label{display:flex;gap:6px;align-items:center;font-size:.9rem}.search-options select{max-width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink)}
