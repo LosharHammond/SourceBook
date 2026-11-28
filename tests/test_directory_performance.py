@@ -90,3 +90,12 @@ def test_home_cache_initializes_even_just_after_machine_boot(tmp_path,monkeypatc
     with TestClient(create_app(db,run_jobs=False)) as client:
         r=client.get('/')
         assert r.status_code==200 and 'Ghana' in r.text
+
+
+def test_category_matches_rank_ahead_of_names_that_only_mention_the_category(tmp_path):
+    db=DB(tmp_path/'category.db')
+    catalog.ingest_places(db,'GH',[
+        {'id':'academy','name':'National Banking College','category':'college','city':'Accra','website':'https://college.example'},
+        {'id':'bank','name':'Savings Union','category':'bank','city':'Accra','website':'https://bank.example'}])
+    assert db.search_page('banks',country='GH')['rows'][0]['name']=='Savings Union'
+    assert db.search_page('National Banking College',country='GH')['rows'][0]['name']=='National Banking College'

@@ -592,6 +592,12 @@ class DB:
         order = "CASE WHEN lower(e.name)=? THEN 0 ELSE 1 END, "
         if sort == 'rated': order += 'rating DESC NULLS LAST, reviews DESC, score DESC, '
         if sort == 'recent': order += 'e.updated_at DESC, '
+        category_args = []
+        if sort == 'relevance' and len(groups) == 1:
+            # A bank category is a closer match than a school merely named "Banking College".
+            terms = list(dict.fromkeys(groups[0]))[:8]
+            order += "CASE WHEN (" + " OR ".join("lower(e.products) LIKE ?" for _ in terms) + ") THEN 0 ELSE 1 END, "
+            category_args = ['%"' + term + '%' for term in terms]
         order += "(CASE WHEN e.website<>'' THEN 0 ELSE 1 END), rank DESC, lower(e.name)"
         for mode in ("and", "or") if len(groups) > 1 else ("and",):
             with self.conn() as c:
@@ -628,7 +634,7 @@ class DB:
                     " (SELECT COALESCE(SUM(value),0) FROM business_votes v WHERE v.entity=e.id) AS score, "
                     + rank + " AS rank" + base + cwhere +
                     " ORDER BY "+order+" LIMIT ? OFFSET ?",
-                    [*rank_args, *args, *cargs, query.lower(), per_page, (page - 1) * per_page]).fetchall()
+                    [*rank_args, *args, *cargs, query.lower(), *category_args, per_page, (page - 1) * per_page]).fetchall()
             out = []
             for r in rows:
                 d = dict(r)
