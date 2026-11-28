@@ -217,6 +217,14 @@ async def build(definition: Path | dict[str, Any], db: DB, *, websites: bool = T
                 (c.get("source_type") == "osm" and any(sel.replace('["', '').replace('"]', '').replace('"="', '=') in c.get("kind", "") for sel in d.get("osm_selectors", [])))):
             stats["skipped"] += 1
             return
+        # A search topic is not evidence of a company's sector. Match every
+        # requested concept against the candidate's own published facts.
+        from .textsearch import concepts, plain
+        groups = concepts(d.get('what') or d.get('kind_label') or '')
+        source_text = plain(' '.join([c['name'],c.get('kind',''),*c.get('products',[]),site.text if site else '']))
+        if groups and not c.get('curator') and not all(any(re.search(r'\b'+re.escape(term),source_text) for term in group) for group in groups):
+            stats['skipped'] += 1
+            return
         name = c["name"]
         if c.get("source_type") == "web" and site and site.names:
             name = site.names[0][0]

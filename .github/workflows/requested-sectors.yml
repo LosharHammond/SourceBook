@@ -25,6 +25,8 @@ jobs:
       - run: pip install -r requirements.txt -r requirements-crawler.txt
       - name: Record collection start
         run: python -m sourcebook.pipeline requested running
+      - name: Repair legacy unsourced sector descriptions
+        run: python -c "from sourcebook.db import DB; from sourcebook.catalog import repair_generated_descriptions; print(repair_generated_descriptions(DB()))"
       - id: release
         run: python -c "from sourcebook.collect.overture import latest_release; print('id='+latest_release())" >> "$GITHUB_OUTPUT"
       - id: pool

@@ -28,7 +28,7 @@ def template_description(name: str, kind_label: str, country: str, facts: list[d
     place = f"{city}, {country}" if city else country
     osm = next((f for f in facts if f["source_type"] == "osm"), None)
     first_source = osm or (facts[0] if facts else None)
-    sentences.append(f"{name} is a {kind_label} in {place}.")
+    sentences.append(f"{name} is listed in {place}.")
     if first_source:
         sources.append(first_source["source_url"])
     if products:

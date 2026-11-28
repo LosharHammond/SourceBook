@@ -159,3 +159,18 @@ def test_pipeline_health_preserves_last_success_and_exposes_failure(tmp_path,mon
     assert row['status']=='failure' and row['last_success_at']==10000 and not row['stale']
     monkeypatch.setattr(pipeline.time,'time',lambda:20000)
     assert pipeline.health(db)[0]['stale']
+
+
+def test_legacy_query_label_is_not_business_sector_evidence(tmp_path):
+    from sourcebook.describe import template_description
+    db=DB(tmp_path/'neutral.db')
+    db.create_dataset('software-ng','Software development in Nigeria','', 'NG',{},None,'published')
+    eid=db.upsert_entity('software-ng','Regional Development Commission',website='https://example.org')
+    db.set_description(eid,'Regional Development Commission is a software development in Nigeria. It publishes a phone number.',[],[])
+    db.reindex('software-ng')
+    assert db.search_page('software development',country='NG')['total']==1
+    assert catalog.repair_generated_descriptions(db)==1
+    assert db.search_page('software development',country='NG')['total']==0
+    assert catalog.repair_generated_descriptions(db)==0
+    text,_=template_description('Regional Development Commission','software developer','Nigeria',[],[],[],'')
+    assert 'software developer' not in text and 'listed in Nigeria' in text
