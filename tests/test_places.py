@@ -118,3 +118,16 @@ def test_requested_country_sector_gaps_are_filled_first(tmp_path):
     assert db.search_page('banks',country='KE')['total']==5
     assert db.search_page('banks',country='GH')['total']==0
     assert sum(row['total'] for row in report['countries'])==5
+
+
+def test_updated_official_source_feed_is_imported_once_and_stays_searchable(tmp_path):
+    import json
+    db=DB(tmp_path/'verified.db');path=tmp_path/'verified.json'
+    row={'name':'Source-backed Food Factory','country':'NG','city':'','website':'https://food.example','source_url':'https://food.example/about','topic':'food processing','services':['Food processing'],'verified_at':'2026-11-28'}
+    path.write_text(json.dumps([row]))
+    assert catalog.load_curated(db,path)==1
+    assert catalog.load_curated(db,path)==0
+    assert db.search_page('food processing',country='NG')['total']==1
+    path.write_text(json.dumps([row,{**row,'name':'Second Source-backed Food Factory','website':'https://second.example'}]))
+    assert catalog.load_curated(db,path)==1
+    assert db.search_page('food processing',country='NG')['total']==2

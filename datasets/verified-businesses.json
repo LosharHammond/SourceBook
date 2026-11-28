@@ -128,5 +128,62 @@
       "Web development"
     ],
     "verified_at": "2026-11-28"
+  },
+  {
+    "name": "BUA Foods Plc",
+    "country": "NG",
+    "city": "",
+    "website": "https://www.buafoodsplc.com/",
+    "source_url": "https://www.buafoodsplc.com/sugar/",
+    "topic": "food processing",
+    "services": [
+      "Food processing",
+      "Sugar refining",
+      "Flour milling",
+      "Pasta production"
+    ],
+    "verified_at": "2026-11-28"
+  },
+  {
+    "name": "Dangote Sugar Refinery Plc",
+    "country": "NG",
+    "city": "Lagos",
+    "website": "https://sugar.dangote.com/",
+    "source_url": "https://sugar.dangote.com/operations/",
+    "topic": "food processing",
+    "services": [
+      "Food processing",
+      "Sugar refining",
+      "Sugar milling"
+    ],
+    "verified_at": "2026-11-28"
+  },
+  {
+    "name": "Dufil Prima Foods",
+    "country": "NG",
+    "city": "",
+    "website": "https://dufil.com/",
+    "source_url": "https://dufil.com/",
+    "topic": "food processing",
+    "services": [
+      "Food processing",
+      "Instant noodle manufacturing"
+    ],
+    "verified_at": "2026-11-28"
+  },
+  {
+    "name": "Flour Mills of Nigeria - Golden Penny Foods",
+    "country": "NG",
+    "city": "",
+    "website": "https://www.fmnfoods.com/",
+    "source_url": "https://www.fmnfoods.com/our-brands/",
+    "topic": "food processing",
+    "services": [
+      "Food processing",
+      "Flour milling",
+      "Pasta production",
+      "Edible oils"
+    ],
+    "verified_at": "2026-11-28"
   }
 ]

@@ -2,7 +2,7 @@ name: Requested business sectors
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/requested-sectors.yml']
+    paths: ['.github/workflows/requested-sectors.yml', 'datasets/verified-businesses.json']
   schedule:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:

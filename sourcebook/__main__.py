@@ -95,6 +95,8 @@ def main() -> None:
             if a.prepare_only:
                 print("Balanced source pool ready.")
                 return
+            from .catalog import load_curated
+            load_curated(db)
             result=grow_coverage(db,pool,target=a.target,per_sector=a.per_sector,seconds=a.minutes*60,max_db_mb=a.max_db_mb,requested_only=a.requested_only)
             print({k:result[k] for k in ('new','reason','database_mb')})
             return

@@ -90,14 +90,15 @@ async def grow(db: DB, target: int, seconds: float = 1800, log=print) -> dict:
     return {"new":added,"fetched":fetched,"countries":len(touched),"source_errors":errors}
 
 
-def load_curated(db: DB) -> int:
+def load_curated(db: DB, path=None) -> int:
     """Small, manually verified service listings. Sourced facts, never imported third-party reviews."""
     from pathlib import Path
     from .discover import page_for
-    path = Path(__file__).resolve().parent.parent / "datasets" / "verified-businesses.json"
+    path = Path(path) if path else Path(__file__).resolve().parent.parent / "datasets" / "verified-businesses.json"
     if not path.exists():
         return 0
-    version = "2026-11-28-v1"
+    import hashlib
+    version = hashlib.sha256(path.read_bytes()).hexdigest()
     if db.meta("curated_version", "") == version:
         return 0
     added = 0
