@@ -1,0 +1,302 @@
+{% extends "base.html" %}
+{% block title %}Sourcebook API — business data for developers{% endblock %}
+{% block head %}<meta name="description" content="Free read-only JSON API: search businesses worldwide, profiles with sourced contacts, ratings, company timelines, business news and trends.">{% endblock %}
+{% block main %}
+{% set ex_ds = sample.dataset if sample else sample_set %}
+{% set ex_slug = sample.slug if sample else "example-business" %}
+<section class="api-hero">
+  <div class="wrap">
+    <p class="eyebrow light">Developers · Version {{ version }}</p>
+    <h1>Sourcebook API</h1>
+    <p class="lede">Business data for your app, website or spreadsheet: search businesses worldwide, get sourced contacts, ratings and company timelines, and follow business news and trends. Read-only JSON. <b>No key, no sign-up.</b></p>
+    <div class="api-base">
+      <code id="base-url">{{ base }}/api/v1</code>
+      <button class="btn small" type="button" data-copy="#base-url">Copy base URL</button>
+      <a class="btn small primary" href="#console">Try it live</a>
+      <a class="btn small" href="/api/openapi.json" download="sourcebook-openapi.json">OpenAPI spec</a>
+    </div>
+    <ul class="api-badges"><li>✓ Free</li><li>✓ No key</li><li>✓ Works from any website (CORS)</li><li>✓ 120 requests a minute</li><li>✓ Every fact links to its source</li></ul>
+  </div>
+</section>
+
+<div class="wrap api-layout">
+  <nav class="api-nav" aria-label="On this page">
+    <a href="#quick-start">Quick start</a>
+    <a href="#console">Try it</a>
+    <p>Endpoints</p>
+    <a href="#ep-search"><span class="get">GET</span> Search</a>
+    <a href="#ep-business"><span class="get">GET</span> Business</a>
+    <a href="#ep-timeline"><span class="get">GET</span> Timeline</a>
+    <a href="#ep-datasets"><span class="get">GET</span> Datasets</a>
+    <a href="#ep-dataset-businesses"><span class="get">GET</span> Dataset businesses</a>
+    <a href="#ep-countries"><span class="get">GET</span> Countries</a>
+    <a href="#ep-news"><span class="get">GET</span> News</a>
+    <a href="#ep-trends"><span class="get">GET</span> Trends</a>
+    <a href="#ep-stats"><span class="get">GET</span> Stats</a>
+    <p>Guide</p>
+    <a href="#responses">Responses & paging</a>
+    <a href="#errors">Errors</a>
+    <a href="#limits">Limits & fair use</a>
+    <a href="#licence">Licence & credit</a>
+    <a href="#downloads">Bulk downloads</a>
+  </nav>
+
+  <main class="api-main">
+    <section id="quick-start" class="api-sec">
+      <h2>Quick start</h2>
+      <p>Find pharmacies in Ghana — paste this into a terminal, or open the link in your browser:</p>
+      <div class="tabs" role="tablist" aria-label="Language">
+        <button role="tab" aria-selected="true" data-tab="t-curl">curl</button>
+        <button role="tab" aria-selected="false" data-tab="t-py">Python</button>
+        <button role="tab" aria-selected="false" data-tab="t-js">JavaScript</button>
+        <button role="tab" aria-selected="false" data-tab="t-sheet">Google Sheets / Excel</button>
+      </div>
+      <div class="code-wrap" id="t-curl"><button class="copy" type="button" data-copy="#t-curl pre">Copy</button><pre><code>curl "{{ base }}/api/v1/search?q=pharmacies&amp;country=GH"</code></pre></div>
+      <div class="code-wrap" id="t-py" hidden><button class="copy" type="button" data-copy="#t-py pre">Copy</button><pre><code>import requests
+
+r = requests.get("{{ base }}/api/v1/search", params={"q": "pharmacies", "country": "GH"})
+for b in r.json()["data"]:
+    print(b["name"], b["city"], b["phone"], b["url"])</code></pre></div>
+      <div class="code-wrap" id="t-js" hidden><button class="copy" type="button" data-copy="#t-js pre">Copy</button><pre><code>const r = await fetch("{{ base }}/api/v1/search?q=pharmacies&amp;country=GH");
+const { data, meta } = await r.json();
+console.log(`${meta.total} found`, data.map(b =&gt; b.name));</code></pre></div>
+      <div class="code-wrap" id="t-sheet" hidden><button class="copy" type="button" data-copy="#t-sheet pre">Copy</button><pre><code>Easiest: download a whole country as a spreadsheet file:
+{{ base }}/d/{{ sample_set }}.csv
+
+Google Sheets:  =IMPORTDATA("{{ base }}/d/{{ sample_set }}.csv")
+Excel:          Data → From Web → paste the address above</code></pre></div>
+    </section>
+
+    <section id="console" class="api-sec">
+      <h2>Try it</h2>
+      <p class="muted">Pick an endpoint, change the values and press <b>Send</b>. This calls the real API.</p>
+      <form class="console" id="console-form">
+        <div class="console-row">
+          <label for="c-ep" class="sr">Endpoint</label>
+          <select id="c-ep">
+            <option value="search" data-path="/api/v1/search" data-params='{"q":"pharmacies","country":"","page":"1","per_page":"10"}'>Search businesses</option>
+            <option value="business" data-path="/api/v1/businesses/{dataset}/{slug}" data-params='{"dataset":"{{ ex_ds }}","slug":"{{ ex_slug }}"}'>One business</option>
+            <option value="timeline" data-path="/api/v1/businesses/{dataset}/{slug}/timeline" data-params='{"dataset":"{{ ex_ds }}","slug":"{{ ex_slug }}","kind":"","limit":"20"}'>Business timeline</option>
+            <option value="datasets" data-path="/api/v1/datasets" data-params='{"country":""}'>Datasets</option>
+            <option value="dsb" data-path="/api/v1/datasets/{slug}/businesses" data-params='{"slug":"{{ sample_set }}","page":"1","per_page":"10"}'>Businesses in a dataset</option>
+            <option value="countries" data-path="/api/v1/countries" data-params='{"with_data":"1"}'>Countries</option>
+            <option value="news" data-path="/api/v1/news" data-params='{"kind":"","q":"","listed":"","per_page":"10"}'>Business news</option>
+            <option value="trends" data-path="/api/v1/trends" data-params='{"country":"","kind":"","category":"","days":"90"}'>Trends</option>
+            <option value="stats" data-path="/api/v1/stats" data-params='{}'>Stats</option>
+          </select>
+          <button class="btn primary" id="c-send">Send</button>
+        </div>
+        <div class="console-params" id="c-params"></div>
+        <div class="console-url"><span class="get">GET</span><code id="c-url"></code><button class="copy inline" type="button" data-copy="#c-url">Copy</button><a id="c-open" target="_blank" rel="noopener">Open ↗</a></div>
+      </form>
+      <div class="console-out" id="c-out-wrap" hidden>
+        <div class="console-status"><span id="c-status"></span><span id="c-time" class="muted"></span><button class="copy inline" type="button" data-copy="#c-out">Copy JSON</button></div>
+        <pre class="json" id="c-out"></pre>
+      </div>
+    </section>
+
+    <section class="api-sec" id="ep-search">
+      <div class="ep-head"><span class="get">GET</span><code>/api/v1/search</code></div>
+      <h2>Search businesses</h2>
+      <p>Finds businesses by type, name or product, in every country or one. Plurals and everyday words work (“chemists” finds pharmacies). If no business matches every word, you get those matching any word and <code>meta.matched_all_words</code> is <code>false</code>.</p>
+      <table class="params"><thead><tr><th>Parameter</th><th>Required</th><th>Description</th></tr></thead><tbody>
+        <tr><td><code>q</code></td><td>Yes</td><td>What to look for, e.g. <code>pharmacies</code>, <code>solar installers</code>, a business name.</td></tr>
+        <tr><td><code>country</code></td><td>No</td><td>Two-letter code, e.g. <code>GH</code>, <code>NG</code>, <code>KE</code>, <code>US</code>. See <a href="#ep-countries">countries</a>.</td></tr>
+        <tr><td><code>page</code>, <code>per_page</code></td><td>No</td><td>Paging. <code>per_page</code> up to {{ per_page_max }} (default 25).</td></tr>
+      </tbody></table>
+      <p class="ep-try"><a href="{{ base }}/api/v1/search?q=pharmacies&country=GH" target="_blank" rel="noopener">Open example ↗</a> · <button class="linklike" type="button" data-try="search">Try in console</button></p>
+      <details><summary>Example response</summary><pre class="json">{
+  "data": [{
+    "id": "businesses-gh:…", "name": "…", "category": "pharmacy", "categories": ["pharmacy"],
+    "city": "Accra", "region": "Greater Accra", "country": "GH",
+    "website": "https://…", "phone": "+233 …", "email": null, "whatsapp": null,
+    "rating": 4.5, "reviews": 3, "recommend_score": 2,
+    "location": {"lat": 5.6, "lon": -0.2},
+    "url": "{{ base }}/d/…", "api_url": "{{ base }}/api/v1/businesses/…"
+  }],
+  "meta": {"page": 1, "per_page": 25, "total": 312, "pages": 13, "query": "pharmacies", "country": "GH",
+           "matched_all_words": true, "by_country": [{"country": "GH", "name": "Ghana", "count": 312}]},
+  "links": {"self": "…", "next": "…"},
+  "licence": "…"
+}</pre></details>
+    </section>
+
+    <section class="api-sec" id="ep-business">
+      <div class="ep-head"><span class="get">GET</span><code>/api/v1/businesses/{dataset}/{slug}</code></div>
+      <h2>One business</h2>
+      <p>The full profile: description, every published contact with <b>the page it came from</b> and the date it was checked, location, community rating and latest reviews, and a timeline summary. Use the <code>api_url</code> from search results.</p>
+      <table class="params"><tbody>
+        <tr><td><code>dataset</code></td><td>Yes</td><td>The dataset slug, e.g. <code>{{ ex_ds }}</code>.</td></tr>
+        <tr><td><code>slug</code></td><td>Yes</td><td>The business slug, e.g. <code>{{ ex_slug }}</code>.</td></tr>
+      </tbody></table>
+      <p class="ep-try"><a href="{{ base }}/api/v1/businesses/{{ ex_ds }}/{{ ex_slug }}" target="_blank" rel="noopener">Open example ↗</a> · <button class="linklike" type="button" data-try="business">Try in console</button></p>
+    </section>
+
+    <section class="api-sec" id="ep-timeline">
+      <div class="ep-head"><span class="get">GET</span><code>/api/v1/businesses/{dataset}/{slug}/timeline</code></div>
+      <h2>A business’s timeline</h2>
+      <p>News coverage, the company’s own press releases, conferences and events, and key dates, newest first. Headlines and links only — follow <code>url</code> for the story.</p>
+      <table class="params"><tbody>
+        <tr><td><code>kind</code></td><td>No</td><td>Only one kind: {% for k in KINDS %}<code>{{ k }}</code>{{ ", " if not loop.last }}{% endfor %}.</td></tr>
+        <tr><td><code>limit</code></td><td>No</td><td>Most entries, up to 500 (default 100).</td></tr>
+      </tbody></table>
+      <details><summary>Example entry</summary><pre class="json">{"date": "2026-11-28", "kind": "funding", "kind_label": "Funding",
+ "headline": "… raises $8m to expand …", "url": "https://…", "publisher": "example.com", "source": "gdelt"}</pre></details>
+      <p class="ep-try"><button class="linklike" type="button" data-try="timeline">Try in console</button></p>
+    </section>
+
+    <section class="api-sec" id="ep-datasets">
+      <div class="ep-head"><span class="get">GET</span><code>/api/v1/datasets</code></div>
+      <h2>Datasets</h2>
+      <p>Every published page of businesses — for example one per country — with its size and links to page through it or download it. Filter with <code>country</code>.</p>
+      <p class="ep-try"><a href="{{ base }}/api/v1/datasets?country=GH" target="_blank" rel="noopener">Open example ↗</a></p>
+    </section>
+
+    <section class="api-sec" id="ep-dataset-businesses">
+      <div class="ep-head"><span class="get">GET</span><code>/api/v1/datasets/{slug}/businesses</code></div>
+      <h2>Businesses in a dataset</h2>
+      <p>Every business in one dataset, a page at a time (<code>page</code>, <code>per_page</code> up to {{ per_page_max }}). Follow <code>links.next</code> until it is missing.</p>
+      <p class="ep-try"><a href="{{ base }}/api/v1/datasets/{{ sample_set }}/businesses?per_page=20" target="_blank" rel="noopener">Open example ↗</a> · <button class="linklike" type="button" data-try="dsb">Try in console</button></p>
+    </section>
+
+    <section class="api-sec" id="ep-countries">
+      <div class="ep-head"><span class="get">GET</span><code>/api/v1/countries</code></div>
+      <h2>Countries</h2>
+      <p>Every country code with how many businesses Sourcebook has there. <code>with_data=1</code> lists only countries with businesses.</p>
+      <p class="ep-try"><a href="{{ base }}/api/v1/countries?with_data=1" target="_blank" rel="noopener">Open example ↗</a></p>
+    </section>
+
+    <section class="api-sec" id="ep-news">
+      <div class="ep-head"><span class="get">GET</span><code>/api/v1/news</code></div>
+      <h2>Business news worldwide</h2>
+      <p>Business stories from the last 7 days, refreshed every hour, from outlets in 100+ languages. Stories naming a business on Sourcebook include it under <code>businesses</code>.</p>
+      <table class="params"><tbody>
+        <tr><td><code>kind</code></td><td>No</td><td>e.g. <code>funding</code>, <code>acquisition</code>, <code>cutbacks</code>, <code>event</code>.</td></tr>
+        <tr><td><code>q</code></td><td>No</td><td>Words in the headline, e.g. <code>cocoa</code>.</td></tr>
+        <tr><td><code>listed</code></td><td>No</td><td><code>1</code> = only stories naming a business on Sourcebook.</td></tr>
+        <tr><td><code>from</code></td><td>No</td><td>Country of the news outlet, in English, e.g. <code>Nigeria</code>.</td></tr>
+      </tbody></table>
+      <p class="ep-try"><a href="{{ base }}/api/v1/news?kind=funding" target="_blank" rel="noopener">Open example ↗</a> · <button class="linklike" type="button" data-try="news">Try in console</button></p>
+    </section>
+
+    <section class="api-sec" id="ep-trends">
+      <div class="ep-head"><span class="get">GET</span><code>/api/v1/trends</code></div>
+      <h2>Trends</h2>
+      <p>What is happening across businesses: events per week and by kind, the businesses most in the news this week against last, and the latest events. Filter with <code>country</code>, <code>kind</code>, <code>category</code> (sector words, e.g. <code>bank</code>) and <code>days</code> (up to 365).</p>
+      <p class="ep-try"><a href="{{ base }}/api/v1/trends?days=30" target="_blank" rel="noopener">Open example ↗</a> · <button class="linklike" type="button" data-try="trends">Try in console</button></p>
+    </section>
+
+    <section class="api-sec" id="ep-stats">
+      <div class="ep-head"><span class="get">GET</span><code>/api/v1/stats</code></div>
+      <h2>Stats</h2>
+      <p>Totals: businesses, added today, countries, datasets and news stories this week.</p>
+      <p class="ep-try"><a href="{{ base }}/api/v1/stats" target="_blank" rel="noopener">Open example ↗</a></p>
+    </section>
+
+    <section class="api-sec" id="responses">
+      <h2>Responses & paging</h2>
+      <p>Every successful response has the same shape: <code>data</code> (the results), <code>meta</code> (counts and paging), <code>links</code> (<code>self</code>, <code>next</code>, <code>prev</code>) and <code>licence</code>. Missing values are <code>null</code>, never left out. Dates are UTC in <code>YYYY-MM-DD</code>.</p>
+      <p>To fetch everything, follow <code>links.next</code> until it is missing.</p>
+    </section>
+
+    <section class="api-sec" id="errors">
+      <h2>Errors</h2>
+      <pre class="json">{"error": {"code": "bad_parameter", "message": "“country” must be a two-letter country code such as GH, NG, KE or US."}}</pre>
+      <table class="params"><thead><tr><th>Status</th><th>Code</th><th>Meaning</th></tr></thead><tbody>
+        <tr><td>400</td><td><code>missing_parameter</code>, <code>bad_parameter</code></td><td>Fix the request; the message says how.</td></tr>
+        <tr><td>404</td><td><code>not_found</code></td><td>No such business or dataset (it may have been removed at the owner’s request).</td></tr>
+        <tr><td>429</td><td><code>rate_limited</code></td><td>More than 120 requests in a minute. Wait for the <code>Retry-After</code> seconds.</td></tr>
+        <tr><td>500</td><td><code>server_error</code></td><td>Our fault. Try again shortly.</td></tr>
+      </tbody></table>
+    </section>
+
+    <section class="api-sec" id="limits">
+      <h2>Limits & fair use</h2>
+      <ul>
+        <li>Up to <b>120 requests a minute</b> from one address. Responses are cached for a minute, so polling faster gains nothing.</li>
+        <li>For whole countries, use <a href="#downloads">bulk downloads</a> instead of thousands of requests.</li>
+        <li>Contacts are only those a business published itself. Don’t use them for spam or bulk unsolicited messages, and honour opt-outs.</li>
+        <li>No key today. If we ever add one, the endpoints and shapes on this page keep working until at least 6 months after notice.</li>
+      </ul>
+    </section>
+
+    <section class="api-sec" id="licence">
+      <h2>Licence & credit</h2>
+      <p>{{ licence }}</p>
+    </section>
+
+    <section class="api-sec" id="downloads">
+      <h2>Bulk downloads</h2>
+      <p>Every dataset is also a single file: <code>{{ base }}/d/<i>slug</i>.csv</code> (spreadsheets) or <code>.json</code>. Example: <a href="/d/{{ sample_set }}.csv">{{ sample_set }}.csv</a>. List them with <a href="#ep-datasets">/api/v1/datasets</a>.</p>
+      <p>Import the full description into Postman or Insomnia: <a href="/api/openapi.json" download="sourcebook-openapi.json">OpenAPI 3.1 spec</a>.</p>
+    </section>
+  </main>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  // copy buttons
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-copy]"); if (!b) return;
+    const el = $(b.dataset.copy); if (!el) return;
+    try { await navigator.clipboard.writeText(el.innerText.trim()); const t = b.textContent; b.textContent = "Copied ✓"; setTimeout(() => b.textContent = t, 1400); } catch {}
+  });
+  // language tabs
+  document.querySelectorAll("[data-tab]").forEach((t) => t.addEventListener("click", () => {
+    document.querySelectorAll("[data-tab]").forEach((x) => { x.setAttribute("aria-selected", x === t); $("#" + x.dataset.tab).hidden = x !== t; });
+  }));
+  // console
+  const ep = $("#c-ep"), params = $("#c-params"), urlEl = $("#c-url"), open = $("#c-open");
+  const base = {{ base|tojson }};
+  const fields = () => [...params.querySelectorAll("input")];
+  function build() {
+    const o = ep.selectedOptions[0];
+    let path = o.dataset.path; const q = new URLSearchParams();
+    for (const i of fields()) {
+      if (path.includes("{" + i.name + "}")) path = path.replace("{" + i.name + "}", encodeURIComponent(i.value.trim()));
+      else if (i.value.trim()) q.set(i.name, i.value.trim());
+    }
+    const u = base + path + (q.toString() ? "?" + q : "");
+    urlEl.textContent = u; open.href = u; return u;
+  }
+  function load() {
+    const p = JSON.parse(ep.selectedOptions[0].dataset.params);
+    params.innerHTML = "";
+    for (const [k, v] of Object.entries(p)) {
+      const w = document.createElement("label"); w.className = "cp";
+      w.innerHTML = `<span>${k}</span>`; const i = document.createElement("input"); i.name = k; i.value = v; i.spellcheck = false;
+      i.placeholder = {country: "e.g. GH", kind: "e.g. funding", q: "words", listed: "1 or empty", category: "e.g. bank", with_data: "1 or empty"}[k] || "";
+      i.addEventListener("input", build); w.appendChild(i); params.appendChild(w);
+    }
+    build();
+  }
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  function highlight(json) {
+    return esc(json).replace(/("(\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g, (m) => {
+      const c = /^"/.test(m) ? (/:$/.test(m) ? "k" : "s") : /true|false/.test(m) ? "b" : /null/.test(m) ? "n" : "d";
+      return `<span class="${c}">${m}</span>`;
+    });
+  }
+  $("#console-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const u = build(), btn = $("#c-send"), t0 = performance.now();
+    btn.disabled = true; btn.textContent = "Sending…"; $("#c-out-wrap").hidden = false; $("#c-out").textContent = "";
+    try {
+      const r = await fetch(u); const txt = await r.text(); let pretty = txt;
+      try { pretty = JSON.stringify(JSON.parse(txt), null, 2); } catch {}
+      $("#c-status").innerHTML = `<b class="${r.ok ? "ok" : "bad"}">${r.status} ${r.ok ? "OK" : r.statusText || "Error"}</b>`;
+      $("#c-time").textContent = `${Math.round(performance.now() - t0)} ms · ${(txt.length / 1024).toFixed(1)} KB`;
+      $("#c-out").innerHTML = highlight(pretty.length > 200000 ? pretty.slice(0, 200000) + "\n… (cut short here; open the URL for all of it)" : pretty);
+    } catch (err) { $("#c-status").innerHTML = '<b class="bad">Network error</b>'; $("#c-out").textContent = String(err); }
+    finally { btn.disabled = false; btn.textContent = "Send"; }
+  });
+  ep.addEventListener("change", load);
+  document.querySelectorAll("[data-try]").forEach((b) => b.addEventListener("click", () => {
+    ep.value = b.dataset.try; load(); $("#console").scrollIntoView({behavior: "smooth"}); $("#console-form").requestSubmit();
+  }));
+  load();
+})();
+</script>
+{% endblock %}

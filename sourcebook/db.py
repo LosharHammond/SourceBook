@@ -431,6 +431,20 @@ class DB:
                 by.setdefault(f["entity"], []).append(dict(f))
         return [self._entity(dict(r), by.get(r["id"], [])) for r in rows]
 
+    def entities_page(self, dataset: str, offset: int, limit: int) -> tuple[list[dict[str, Any]], int]:
+        """One page of a dataset's businesses (with their facts), and how many there are in total."""
+        with self.conn() as c:
+            total = c.execute("SELECT COUNT(*) FROM entities WHERE dataset=? AND hidden=0", (dataset,)).fetchone()[0]
+            rows = c.execute("SELECT * FROM entities WHERE dataset=? AND hidden=0 ORDER BY lower(name), id LIMIT ? OFFSET ?",
+                             (dataset, limit, offset)).fetchall()
+            by: dict[str, list[dict[str, Any]]] = {}
+            ids = [r["id"] for r in rows]
+            if ids:
+                marks = ",".join("?" * len(ids))
+                for f in c.execute(f"SELECT * FROM facts WHERE entity IN ({marks}) ORDER BY field, observed_at DESC", ids).fetchall():
+                    by.setdefault(f["entity"], []).append(dict(f))
+        return [self._entity(dict(r), by.get(r["id"], [])) for r in rows], int(total)
+
     def _entity(self, e: dict[str, Any], facts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         e["products"] = json.loads(e.get("products") or "[]")
         e["description_sources"] = json.loads(e.get("description_sources") or "[]")

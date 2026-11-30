@@ -34,6 +34,7 @@ from . import auth
 from .db import DB, SOURCE_LABEL
 from .jobs import Runner
 from . import discover, gaps as gapmod, leads as leadmod, sso
+from . import api as apimod
 from .pages import country_name, countries, definition_from_form, form_from_definition, merge_definition
 
 HERE = Path(__file__).parent
@@ -679,6 +680,26 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
                 records += [record(e, base, d["slug"]) for e in db.entities(d["slug"]) if lacks in e["gap_codes"]]
         return csv_response(records, f"businesses-without-{lacks.replace('_', '-')}.csv")
 
+    async def api_docs(request: Request) -> Response:
+        """Developer page: quick start, live console, reference. Examples use real slugs so every link works."""
+        from . import api as apimod
+        from .collect.news import KINDS
+        sample = None
+        for q in ("bank", "pharmacy", "restaurant", "hotel", "company"):
+            rows = db.search_page(q, per_page=1)["rows"]
+            if rows:
+                sample = rows[0]
+                break
+        if not sample:
+            for d in db.datasets():
+                rows, _n = db.entities_page(d["slug"], 0, 1)
+                if rows:
+                    sample = {"dataset": d["slug"], "slug": rows[0]["slug"], "name": rows[0]["name"]}
+                    break
+        sets = [d for d in db.datasets() if d["n"]]
+        return render("api.html", request, sample=sample, sample_set=(sets[0]["slug"] if sets else "businesses-gh"),
+                      KINDS=KINDS, version=apimod.VERSION, per_page_max=apimod.MAX_PER_PAGE, licence=apimod.LICENCE)
+
     def api_datasets(request: Request) -> Response:
         base = site_url(request)
         return JSONResponse([{"slug": d["slug"], "title": d["title"], "count": d["n"], "url": f"{base}/d/{d['slug']}",
@@ -1166,6 +1187,7 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         Route("/search", search), Route("/search/live/{slug}", search_live), Route("/search/run/{slug}", search_run, methods=["POST"]),
         Route("/search/source/{slug}/{source}", search_source, methods=["POST"]), Route("/search/start", search_start, methods=["POST"]), Route("/search/export/{slug}.csv", search_export),
         Route("/opportunities", opportunities), Route("/opportunities.csv", opportunities_csv), Route("/api/datasets", api_datasets),
+        Route("/api", api_docs), Route("/developers", lambda r: RedirectResponse("/api", status_code=301)), *apimod.routes(db, site_url, can_view),
         Route("/signin", signin, methods=["GET", "POST"]), Route("/signup", signup, methods=["GET", "POST"]),
         Route("/signout", signout, methods=["POST"]),
         Route("/auth/callback", sso_callback), Route("/auth/{provider:str}", sso_start),

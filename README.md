@@ -242,3 +242,9 @@ The tests use canned OpenStreetMap and website responses, so they don't need the
 - **Who might use what I built?** This goes beyond the gap list: describe a product in your own words and have it matched to buyers.
 - **Email:** password reset links and alerts when a build finishes. This needs an email service such as Postmark or Resend.
 - **Investor search** on the same foundation.
+
+
+## API
+Free, read-only JSON at `/api/v1` (no key, CORS open, 120 requests a minute per address). Docs with a live console at
+`/api`; OpenAPI 3.1 spec at `/api/openapi.json`. Endpoints: `search`, `businesses/{dataset}/{slug}`, `.../timeline`,
+`datasets`, `datasets/{slug}/businesses`, `countries`, `news`, `trends`, `stats`. Whole datasets download as `/d/<slug>.csv` or `.json`.
