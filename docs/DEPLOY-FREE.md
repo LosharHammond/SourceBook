@@ -67,3 +67,14 @@ Sourcebook crawler → Run workflow.
 Use Supabase's **Transaction pooler** (port 6543) for `DATABASE_URL` in Vercel. Sourcebook sets its schema inside every
 transaction, so this works and lets a few database connections serve every Vercel instance. Keep `DATABASE_POOL_MAX` at 2.
 The home page's counts are cached for a minute per instance; searches use the full-text index (about 50 ms for 100,000 businesses).
+
+## Company timelines and worldwide business news
+`.github/workflows/sourcebook-news.yml` runs every hour (uses the same `SOURCEBOOK_DATABASE_URL` secret):
+1. **All business news worldwide** from the last 75 minutes (GDELT, 100+ languages): deals, funding, launches, results,
+   leadership, layoffs, legal action, conferences. Shown on **/news** for 7 days; any story whose headline names a
+   listed business is filed permanently on that business's timeline.
+2. **Company timelines:** up to 1,500 businesses an hour (never-checked first, then those with news every 2 days, others
+   weekly) get their news coverage, their own website's news/press feed, and their founding date from Wikidata.
+   Opening a profile that hasn't been checked for a day also checks it on the spot.
+Only headlines, dates and links are stored, never article text. **/trends** counts and compares it all by country,
+sector and kind of event. JSON: `/api/news`, `/api/trends`, `/d/<page>/<business>/timeline?format=json`.

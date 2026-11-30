@@ -1,0 +1,39 @@
+{# A company's timeline: rendered inside the profile, and alone at /d/<page>/<business>/timeline so the page can reload it. #}
+<div id="timeline-body">
+  {% if tl.total %}
+  <div class="tl-stats">
+    <div><b>{{ "{:,}".format(tl.total) }}</b><span>entries</span></div>
+    <div><b>{{ tl.last30 }}</b><span>in the last 30 days{% if tl.last30 != tl.prev30 %} <em class="{{ 'up' if tl.last30 > tl.prev30 else 'down' }}">{{ "▲" if tl.last30 > tl.prev30 else "▼" }} from {{ tl.prev30 }}</em>{% endif %}</span></div>
+    {% set pos = (tl.kinds.get('funding',0) + tl.kinds.get('launch',0) + tl.kinds.get('expansion',0) + tl.kinds.get('partnership',0) + tl.kinds.get('award',0) + tl.kinds.get('acquisition',0)) %}
+    {% set neg = tl.kinds.get('legal',0) + tl.kinds.get('cutbacks',0) %}
+    <div><b>{{ pos }}</b><span>growth signals</span></div>
+    <div><b class="{{ 'neg' if neg }}">{{ neg }}</b><span>legal or cutback stories</span></div>
+  </div>
+  <nav class="tl-filter" aria-label="Filter the timeline">
+    <a class="facet{{ ' on' if not tl_kind }}" href="?#timeline" data-tl="">All <b>{{ tl.total }}</b></a>
+    {% for code, (lbl, plural) in KINDS.items() %}{% if tl.kinds.get(code) %}<a class="facet{{ ' on' if tl_kind == code }}" href="?tl={{ code }}#timeline" data-tl="{{ code }}">{{ plural }} <b>{{ tl.kinds[code] }}</b></a>{% endif %}{% endfor %}
+  </nav>
+  <ol class="tl">
+    {% set ns = namespace(month="") %}
+    {% for ev in events %}
+      {% set m = fmt_month(ev.happened_at) %}
+      {% if m != ns.month %}<li class="tl-month">{{ m }}</li>{% set ns.month = m %}{% endif %}
+      <li class="tl-item k-{{ ev.kind }}">
+        <time datetime="{{ iso_date(ev.happened_at) }}">{{ fmt_day(ev.happened_at) }}</time>
+        <div>
+          <span class="tl-kind k-{{ ev.kind }}">{{ KINDS[ev.kind][0] if ev.kind in KINDS else ev.kind }}</span>
+          <a class="tl-title" href="{{ ev.url }}" rel="nofollow noopener" target="_blank">{{ ev.title }}</a>
+          <p class="tl-src">{{ ev.publisher or "source" }} · {{ {"gdelt": "news coverage", "company_site": "the company’s own website", "wikidata": "Wikidata", "member": "added by a member"}.get(ev.source, ev.source) }}
+            {% if user and user.role == 'admin' %}<form method="post" action="/d/{{ d.slug }}/{{ e.slug }}/timeline-hide/{{ ev.id }}" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linklike">Remove</button></form>{% endif %}</p>
+        </div>
+      </li>
+    {% endfor %}
+  </ol>
+  {% if not events %}<p class="muted">Nothing of this kind yet.</p>{% endif %}
+  {% else %}
+  <div class="tl-empty">
+    <p><b>No news, press releases or events found yet.</b></p>
+    <p class="muted">Sourcebook checks worldwide news coverage and the company’s own website. Smaller businesses often have no coverage — if you know of a story, announcement or event, add it below.</p>
+  </div>
+  {% endif %}
+</div>

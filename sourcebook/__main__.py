@@ -50,6 +50,11 @@ def main() -> None:
     pl.add_argument("--per-country", type=int, default=4000, help="places kept per country in the local pool")
     pl.add_argument("--source", help="read this Parquet instead of Overture's bucket (tests)")
     pl.add_argument("--minutes", type=float, default=30)
+    nw = sub.add_parser("news", help="update company timelines: news, press releases, events (GDELT, company feeds, Wikidata)")
+    nw.add_argument("--minutes", type=float, default=40)
+    nw.add_argument("--limit", type=int, default=2000, help="most companies to check in this run")
+    nw.add_argument("--workers", type=int, default=4)
+    nw.add_argument("--monitor", action="store_true", help="first collect all business news worldwide from the last 75 minutes")
     ma = sub.add_parser("make-admin", help="give an existing account admin rights")
     ma.add_argument("email")
     a = p.parse_args()
@@ -107,6 +112,12 @@ def main() -> None:
         if not pool.exists() or _t.time() - pool.stat().st_mtime > 35 * 86400:
             build_pool(pool, per_country=a.per_country, source=a.source)
         print(grow_places(db, pool, target, seconds=a.minutes * 60,max_db_mb=a.max_db_mb))
+    elif a.cmd == "news":
+        import asyncio as _asyncio
+        from .timeline import run as _news_run, monitor as _monitor
+        if a.monitor:
+            print(_asyncio.run(_monitor(db)))
+        print(_asyncio.run(_news_run(db, minutes=a.minutes, limit=a.limit, workers=a.workers)))
     elif a.cmd == "make-admin":
         user = db.user(email=a.email)
         if not user:

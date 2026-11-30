@@ -20,7 +20,7 @@
       <label class="sr" for="q-top">Search</label>
       <input id="q-top" name="q" type="search" placeholder="Search businesses, products, towns" value="{{ q or '' }}">
     </form>
-    <nav class="top-nav"><a href="/search">Search</a><a href="/#pages">Browse</a><a href="/opportunities">Find clients</a><a href="/api/datasets">API</a>
+    <nav class="top-nav"><a href="/search">Search</a><a href="/news">News</a><a href="/trends">Trends</a><a href="/#pages">Browse</a><a href="/opportunities">Find clients</a><a href="/api/datasets">API</a>
       {% if user %}<a class="btn small primary" href="/app">Workspace</a>{% else %}<a href="/signin">Sign in</a><a class="btn small primary" href="/signup">Create account</a>{% endif %}{{ app_menu() }}</nav>
   </div>
 </header>

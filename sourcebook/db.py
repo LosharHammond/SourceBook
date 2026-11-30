@@ -96,6 +96,26 @@ CREATE TABLE IF NOT EXISTS business_reviews (
   hidden INTEGER DEFAULT 0, created_at REAL NOT NULL, updated_at REAL NOT NULL,
   PRIMARY KEY(entity, user_id)
 );
+CREATE TABLE IF NOT EXISTS company_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  entity TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, source TEXT NOT NULL, publisher TEXT DEFAULT '', lang TEXT DEFAULT '',
+  happened_at REAL NOT NULL, added_at REAL NOT NULL, added_by INTEGER, hidden INTEGER DEFAULT 0,
+  UNIQUE(entity, url)
+);
+CREATE INDEX IF NOT EXISTS company_events_entity ON company_events(entity, happened_at);
+CREATE INDEX IF NOT EXISTS company_events_time ON company_events(happened_at);
+CREATE INDEX IF NOT EXISTS company_events_kind ON company_events(kind, happened_at);
+CREATE TABLE IF NOT EXISTS news_stream (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  url TEXT NOT NULL UNIQUE, title TEXT NOT NULL, kind TEXT NOT NULL, publisher TEXT DEFAULT '', lang TEXT DEFAULT '',
+  source_country TEXT DEFAULT '', happened_at REAL NOT NULL, added_at REAL NOT NULL, entities TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS news_stream_time ON news_stream(happened_at);
+CREATE TABLE IF NOT EXISTS event_checks (
+  entity TEXT PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+  checked_at REAL NOT NULL, found INTEGER DEFAULT 0, feed TEXT DEFAULT '', feed_checked_at REAL, error TEXT DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS business_votes (
   entity TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -161,7 +181,7 @@ def default_path() -> Path:
 STOP = {"in", "the", "of", "and", "for", "a", "an", "to", "near", "suppliers", "supplier", "companies", "company", "list", "who"}
 
 
-SCHEMA_VERSION = "6"   # raise when SCHEMA or MIGRATIONS change, so PostgreSQL re-applies them once
+SCHEMA_VERSION = "7"   # raise when SCHEMA or MIGRATIONS change, so PostgreSQL re-applies them once
 
 
 def pg_schema_sql() -> str:
@@ -176,7 +196,7 @@ def pg_schema_sql() -> str:
 
 
 # tables whose rows get a new id from the database (cursor.lastrowid)
-_SERIAL = {"facts", "corrections", "users", "jobs", "lists", "crawl_targets", "searches", "monitors"}
+_SERIAL = {"news_stream", "company_events", "facts", "corrections", "users", "jobs", "lists", "crawl_targets", "searches", "monitors"}
 _pools: dict[str, Any] = {}
 
 
@@ -980,6 +1000,177 @@ class DB:
             rows = c.execute("""SELECT what, country, COUNT(*) AS n, MAX(created_at) AS last, MAX(dataset) AS dataset FROM searches
                                 WHERE created_at>? AND what IS NOT NULL GROUP BY what, country ORDER BY n DESC, last DESC LIMIT ?""",
                              (time.time() - days * 86400, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------ timeline: news, press releases, events
+    def add_events(self, entity: str, events: list[dict[str, Any]], user_id: int | None = None) -> int:
+        """Store timeline entries (headline, date, link). The same link twice for one company is stored once."""
+        now, added = time.time(), 0
+        with self.conn() as c:
+            for ev in events:
+                cur = c.execute("""INSERT INTO company_events(entity,kind,title,url,source,publisher,lang,happened_at,added_at,added_by)
+                                   VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(entity,url) DO NOTHING""",
+                                (entity, ev["kind"], ev["title"][:300], ev["url"][:1000], ev["source"], ev.get("publisher", "")[:120],
+                                 ev.get("lang", "")[:20], float(ev["happened_at"]), now, user_id))
+                added += max(0, cur.rowcount or 0)
+        return added
+
+    def events(self, entity: str, kind: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        with self.conn() as c:
+            sql = "SELECT * FROM company_events WHERE entity=? AND hidden=0" + (" AND kind=?" if kind else "") + " ORDER BY happened_at DESC LIMIT ?"
+            return [dict(r) for r in c.execute(sql, (entity, kind, limit) if kind else (entity, limit)).fetchall()]
+
+    def event_summary(self, entity: str) -> dict[str, Any]:
+        """Counts by kind, and coverage in the last 30 days against the 30 before, for one company."""
+        now = time.time()
+        with self.conn() as c:
+            kinds = {r["kind"]: int(r["n"]) for r in c.execute("SELECT kind, COUNT(*) AS n FROM company_events WHERE entity=? AND hidden=0 GROUP BY kind", (entity,))}
+            recent = c.execute("SELECT COUNT(*) FROM company_events WHERE entity=? AND hidden=0 AND happened_at>?", (entity, now - 30 * 86400)).fetchone()[0]
+            before = c.execute("SELECT COUNT(*) FROM company_events WHERE entity=? AND hidden=0 AND happened_at BETWEEN ? AND ?",
+                               (entity, now - 60 * 86400, now - 30 * 86400)).fetchone()[0]
+            check = c.execute("SELECT * FROM event_checks WHERE entity=?", (entity,)).fetchone()
+        return {"kinds": kinds, "total": sum(kinds.values()), "last30": int(recent), "prev30": int(before),
+                "checked_at": check["checked_at"] if check else None, "feed": check["feed"] if check else ""}
+
+    def hide_event(self, event_id: int) -> None:
+        with self.conn() as c:
+            c.execute("UPDATE company_events SET hidden=1 WHERE id=?", (event_id,))
+
+    def event_check(self, entity: str) -> dict[str, Any] | None:
+        with self.conn() as c:
+            r = c.execute("SELECT * FROM event_checks WHERE entity=?", (entity,)).fetchone()
+        return dict(r) if r else None
+
+    def mark_event_check(self, entity: str, found: int, feed: str | None = None, error: str = "", feed_checked: bool = False) -> None:
+        now = time.time()
+        with self.conn() as c:
+            old = c.execute("SELECT feed, feed_checked_at FROM event_checks WHERE entity=?", (entity,)).fetchone()
+            feed_v = feed if feed is not None else (old["feed"] if old else "")
+            feed_at = now if feed_checked else (old["feed_checked_at"] if old else None)
+            c.execute("""INSERT INTO event_checks(entity,checked_at,found,feed,feed_checked_at,error) VALUES(?,?,?,?,?,?)
+                         ON CONFLICT(entity) DO UPDATE SET checked_at=excluded.checked_at, found=excluded.found, feed=excluded.feed,
+                         feed_checked_at=excluded.feed_checked_at, error=excluded.error""", (entity, now, found, feed_v or "", feed_at, error[:300]))
+
+    def timeline_candidates(self, limit: int, stale_days: float = 7) -> list[dict[str, Any]]:
+        """Who to check next: never checked first (companies with a website or a company-register entry before shops),
+        then those checked longest ago; companies with news are rechecked every 2 days, others every stale_days."""
+        now = time.time()
+        with self.conn() as c:
+            rows = c.execute(f"""SELECT e.id, e.dataset, e.slug, e.name, e.city, e.website, e.extra, ch.checked_at, ch.found, ch.feed, ch.feed_checked_at
+                FROM entities e LEFT JOIN event_checks ch ON ch.entity=e.id
+                WHERE e.hidden=0 AND (ch.entity IS NULL OR ch.checked_at < ? OR (ch.found > 0 AND ch.checked_at < ?))
+                ORDER BY (CASE WHEN ch.entity IS NULL THEN 0 ELSE 1 END),
+                         (CASE WHEN COALESCE(e.website,'')<>'' THEN 0 ELSE 1 END),
+                         (CASE WHEN EXISTS (SELECT 1 FROM facts f WHERE f.entity=e.id AND f.source_type IN ('gleif','wikidata')) THEN 0 ELSE 1 END),
+                         COALESCE(ch.checked_at, 0), e.created_at
+                LIMIT ?""", (now - stale_days * 86400, now - 2 * 86400, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def wikidata_id(self, entity: str) -> str:
+        with self.conn() as c:
+            for r in c.execute("SELECT source_url FROM facts WHERE entity=? AND source_type='wikidata' LIMIT 20", (entity,)):
+                m = re.search(r"wikidata\.org/(?:wiki|entity)/(Q\d+)", r[0] or "")
+                if m:
+                    return m.group(1)
+        return ""
+
+    def add_stream(self, stories: list[dict[str, Any]], keep_days: int = 7) -> int:
+        """All business news of the last week (headline, link, kind), whether or not the company is listed yet."""
+        now, added = time.time(), 0
+        with self.conn() as c:
+            for st in stories:
+                cur = c.execute("""INSERT INTO news_stream(url,title,kind,publisher,lang,source_country,happened_at,added_at,entities)
+                                   VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET entities=excluded.entities
+                                   WHERE excluded.entities<>''""",
+                                (st["url"][:1000], st["title"][:300], st["kind"], st.get("publisher", "")[:120], st.get("lang", ""),
+                                 st.get("source_country", ""), float(st["happened_at"]), now, ",".join(st.get("entities", []))[:500]))
+                added += max(0, cur.rowcount or 0)
+            c.execute("DELETE FROM news_stream WHERE happened_at < ?", (now - keep_days * 86400,))
+        return added
+
+    def stream(self, kind: str | None = None, country: str | None = None, listed_only: bool = False, q: str = "",
+               page: int = 1, per_page: int = 50) -> dict[str, Any]:
+        where, args = ["1=1"], []
+        if kind:
+            where.append("kind=?"); args.append(kind)
+        if country:
+            where.append("source_country=?"); args.append(country)
+        if listed_only:
+            where.append("entities<>''")
+        if q:
+            where.append("lower(title) LIKE ?"); args.append("%" + q.lower().replace("%", "") + "%")
+        w = " WHERE " + " AND ".join(where)
+        with self.conn() as c:
+            total = c.execute("SELECT COUNT(*) FROM news_stream" + w, args).fetchone()[0]
+            rows = [dict(r) for r in c.execute("SELECT * FROM news_stream" + w + " ORDER BY happened_at DESC LIMIT ? OFFSET ?",
+                                                [*args, per_page, (page - 1) * per_page])]
+            kinds = {r["kind"]: int(r["n"]) for r in c.execute("SELECT kind, COUNT(*) AS n FROM news_stream GROUP BY kind")}
+            places = [dict(r) for r in c.execute("SELECT source_country AS name, COUNT(*) AS n FROM news_stream WHERE source_country<>'' GROUP BY source_country ORDER BY n DESC LIMIT 30")]
+            listed = c.execute("SELECT COUNT(*) FROM news_stream WHERE entities<>''").fetchone()[0]
+            ids = {i for r in rows for i in (r["entities"] or "").split(",") if i}
+            names = {}
+            if ids:
+                marks = ",".join("?" * len(ids))
+                names = {r["id"]: dict(r) for r in c.execute(f"SELECT id, name, dataset, slug FROM entities WHERE id IN ({marks})", list(ids))}
+        for r in rows:
+            r["companies"] = [names[i] for i in (r["entities"] or "").split(",") if i in names]
+        return {"rows": rows, "total": int(total), "kinds": kinds, "places": places, "listed": int(listed), "page": page, "per_page": per_page}
+
+    def name_rows(self) -> list[tuple[str, str]]:
+        with self.conn() as c:
+            return [(r[0], r[1]) for r in c.execute("SELECT id, name FROM entities WHERE hidden=0")]
+
+    def trends(self, country: str | None = None, kind: str | None = None, days: int = 90, category: str | None = None) -> dict[str, Any]:
+        """What is happening across companies: activity by week and kind, who is most in the news (and rising), latest events."""
+        now = time.time()
+        since = now - days * 86400
+        where = ["ev.hidden=0", "e.hidden=0", "ev.happened_at > ?", "ev.kind <> 'founded'"]
+        args: list[Any] = [since]
+        if country:
+            where.append("d.country = ?"); args.append(country)
+        if kind:
+            where.append("ev.kind = ?"); args.append(kind)
+        if category:
+            where.append("lower(e.products) LIKE ?"); args.append("%" + category.lower().replace("%", "") + "%")
+        base = " FROM company_events ev JOIN entities e ON e.id=ev.entity JOIN datasets d ON d.slug=e.dataset WHERE " + " AND ".join(where)
+        week = "FLOOR((ev.happened_at - ?) / 604800)" if self.pg else "CAST((ev.happened_at - ?) / 604800 AS INTEGER)"
+        with self.conn() as c:
+            by_kind = {r["kind"]: int(r["n"]) for r in c.execute("SELECT ev.kind AS kind, COUNT(*) AS n" + base + " GROUP BY ev.kind", args)}
+            weeks: dict[int, dict[str, int]] = {}
+            for r in c.execute(f"SELECT {week} AS w, ev.kind AS kind, COUNT(*) AS n" + base + " GROUP BY w, ev.kind", [since, *args]):
+                weeks.setdefault(int(r["w"]), {})[r["kind"]] = int(r["n"])
+            last7, prev7 = now - 7 * 86400, now - 14 * 86400
+            movers = [dict(r) for r in c.execute(
+                "SELECT e.id AS entity, e.dataset, e.slug, e.name, e.products, d.country,"
+                " SUM(CASE WHEN ev.happened_at > ? THEN 1 ELSE 0 END) AS week,"
+                " SUM(CASE WHEN ev.happened_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev,"
+                " SUM(CASE WHEN ev.kind IN ('legal','cutbacks') THEN 1 ELSE 0 END) AS negative,"
+                " COUNT(*) AS total" + base + " GROUP BY e.id, e.dataset, e.slug, e.name, e.products, d.country"
+                " ORDER BY week DESC, total DESC LIMIT 15", [last7, prev7, last7, *args])]
+            latest = [dict(r) for r in c.execute(
+                "SELECT ev.*, e.name, e.dataset, e.slug, d.country" + base + " ORDER BY ev.happened_at DESC LIMIT 60", args)]
+            countries = [dict(r) for r in c.execute("SELECT d.country AS code, COUNT(*) AS n" + base + " GROUP BY d.country ORDER BY n DESC LIMIT 20", args)]
+            companies = c.execute("SELECT COUNT(DISTINCT ev.entity)" + base, args).fetchone()[0]
+        for m in movers:
+            m["products"] = json.loads(m.get("products") or "[]")
+            m["week"], m["prev"] = int(m["week"] or 0), int(m["prev"] or 0)
+        n_weeks = max(1, days // 7)
+        series = [{"week": w, "start": since + w * 604800, "kinds": weeks.get(w, {}), "n": sum(weeks.get(w, {}).values())} for w in range(n_weeks + 1)]
+        return {"by_kind": by_kind, "weeks": series, "movers": [m for m in movers if m["total"]], "latest": latest,
+                "countries": countries, "total": sum(by_kind.values()), "companies": int(companies or 0), "days": days}
+
+    def related_events(self, entity: dict[str, Any], limit: int = 8) -> list[dict[str, Any]]:
+        """Recent news about businesses of the same kind in the same country: what competitors are doing."""
+        kind = (entity.get("products") or [""])[0]
+        if not kind:
+            return []
+        with self.conn() as c:
+            rows = c.execute("""SELECT ev.*, e.name, e.dataset, e.slug FROM company_events ev JOIN entities e ON e.id=ev.entity
+                                JOIN datasets d ON d.slug=e.dataset
+                                WHERE ev.hidden=0 AND e.hidden=0 AND ev.entity<>? AND ev.kind<>'founded' AND lower(e.products) LIKE ?
+                                  AND d.country=(SELECT country FROM datasets WHERE slug=?) AND ev.happened_at > ?
+                                ORDER BY ev.happened_at DESC LIMIT ?""",
+                             (entity["id"], "%" + kind.lower() + "%", entity["dataset"], time.time() - 180 * 86400, limit)).fetchall()
         return [dict(r) for r in rows]
 
     # Community feedback is separate from facts collected from public sources.

@@ -23,6 +23,7 @@
         {% if e.contacts.email %}<a class="btn" href="mailto:{{ e.contacts.email[0].value }}" rel="nofollow">Email</a>{% endif %}
         {% if e.website %}<a class="btn" href="{{ e.website }}" rel="nofollow noopener" target="_blank">Website ↗</a>{% endif %}
         {% if e.lat is not none and e.lon is not none %}<a class="btn" href="https://www.openstreetmap.org/?mlat={{ e.lat }}&mlon={{ e.lon }}#map=17/{{ e.lat }}/{{ e.lon }}" rel="noopener" target="_blank">Map ↗</a>{% endif %}
+        <a class="btn" href="#timeline">Timeline{% if tl.total %} ({{ tl.total }}){% endif %}</a>
         {% if not e.demo %}<a class="btn primary" href="#community">Write a review</a>{% endif %}
       </div>
     </div>
@@ -32,6 +33,41 @@
 {% if e.demo %}<div class="wrap"><div class="notice warn"><strong>Sample profile.</strong> This business is fictional and exists only to show how a profile looks.</div></div>{% endif %}
 <section class="wrap profile">
   <div class="main-col">
+    <article class="card timeline-card" id="timeline">
+      <div class="tl-head">
+        <div>
+          <h2>Timeline <span class="muted small-h">news, press releases, events and key dates</span></h2>
+          <p class="muted small" id="tl-status">{% if tl.checked_at %}Sources checked {{ ago(tl.checked_at) }}{% else %}Not checked yet{% endif %}{% if tl_stale %} · <span class="checking"><span class="pulse" aria-hidden="true"></span> checking news and the company’s website now…</span>{% endif %}</p>
+        </div>
+        <div class="tl-links"><a class="act" href="{{ news_search }}" rel="nofollow noopener" target="_blank">All coverage ↗</a><a class="act" href="/d/{{ d.slug }}/{{ e.slug }}/timeline?format=json">JSON</a></div>
+      </div>
+      {% if added %}<div class="notice ok" role="status"><strong>Thanks — added to the timeline.</strong></div>{% endif %}
+      {% include "_timeline.html" %}
+      <details class="tl-add"{% if not tl.total and user %} open{% endif %}>
+        <summary>＋ Add a news story, press release or event</summary>
+        {% if user %}
+        <form method="post" action="/d/{{ d.slug }}/{{ e.slug }}/timeline-add" class="form tl-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="tl-grid">
+            <div><label for="tl-url">Link to the story or announcement</label><input id="tl-url" name="url" type="url" required maxlength="1000" placeholder="https://"></div>
+            <div><label for="tl-title">Headline</label><input id="tl-title" name="title" required minlength="8" maxlength="300" placeholder="e.g. Opens new factory in Kumasi"></div>
+            <div><label for="tl-date">Date</label><input id="tl-date" name="date" type="date" required></div>
+            <div><label for="tl-kind">Type</label><select id="tl-kind" name="kind"><option value="">Work it out from the headline</option>{% for code, (lbl, plural) in KINDS.items() %}{% if code not in ("founded",) %}<option value="{{ code }}">{{ lbl }}</option>{% endif %}{% endfor %}</select></div>
+          </div>
+          <div class="rf-foot"><span class="fine">Only public links. It shows as “added by a member”; misleading entries are removed.</span><button class="btn primary">Add to timeline</button></div>
+        </form>
+        {% else %}
+        <div class="signin-cta"><span>Sign in to add news, announcements and events.</span><a class="btn primary" href="/signin?next={{ (path ~ '#timeline')|urlencode }}">Sign in</a></div>
+        {% endif %}
+      </details>
+      {% if related %}
+      <div class="tl-related">
+        <h3>What similar businesses in {{ country_name(d.country) if d.country else "this country" }} are doing</h3>
+        <ul>{% for ev in related %}<li><time>{{ fmt_date(ev.happened_at) }}</time> <span class="tl-kind k-{{ ev.kind }}">{{ KINDS[ev.kind][0] if ev.kind in KINDS else ev.kind }}</span> <a href="/d/{{ ev.dataset }}/{{ ev.slug }}#timeline"><b>{{ ev.name }}</b></a>: <a href="{{ ev.url }}" rel="nofollow noopener" target="_blank">{{ ev.title }}</a></li>{% endfor %}</ul>
+        <p><a href="/trends?in={{ d.country }}&category={{ (e.products[0] if e.products else '')|urlencode }}">See all trends for {{ (e.products[0] if e.products else 'this sector') }} →</a></p>
+      </div>
+      {% endif %}
+    </article>
     {% if not e.demo %}
     <article class="card community" id="community">
       <div class="cm-head">
@@ -175,4 +211,23 @@
     </div>
   </aside>
 </section>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const base = "/d/{{ d.slug }}/{{ e.slug }}/timeline";
+  const reload = () => fetch(base + location.search, {headers: {"Accept": "text/html"}}).then(r => r.text()).then(html => {
+    const tmp = document.createElement("div"); tmp.innerHTML = html;
+    const fresh = tmp.querySelector("#timeline-body"); if (fresh) document.getElementById("timeline-body").replaceWith(fresh);
+  });
+  {% if tl_stale and not e.demo %}
+  const status = document.getElementById("tl-status");
+  fetch(base + "/refresh", {method: "POST", headers: {"x-requested-with": "fetch"}}).then(r => r.json()).then(r => {
+    if (r.new) { status.textContent = `Sources checked just now · ${r.new} new ${r.new === 1 ? "entry" : "entries"} added`; reload(); }
+    else if (r.limited) status.textContent = "The hourly collector will check this business soon.";
+    else status.textContent = r.error ? "Sources were slow just now; the hourly collector will try again." : "Sources checked just now · nothing new";
+  }).catch(() => { status.textContent = "Couldn’t reach the sources just now."; });
+  {% endif %}
+})();
+</script>
 {% endblock %}

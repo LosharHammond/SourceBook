@@ -6,7 +6,9 @@ Workspace    /app/... — signed-in members build data pages, keep shortlists an
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import re
 import csv
 import time
 import io
@@ -58,6 +60,29 @@ def fmt_date(ts: float | None) -> str:
     return f"{dt.day} {dt:%b %Y}"
 
 
+def fmt_month(ts: float | None) -> str:
+    return f"{datetime.fromtimestamp(ts, timezone.utc):%B %Y}" if ts else ""
+
+
+def fmt_day(ts: float | None) -> str:
+    return f"{datetime.fromtimestamp(ts, timezone.utc):%d %b}" if ts else ""
+
+
+def iso_date(ts: float | None) -> str:
+    return f"{datetime.fromtimestamp(ts, timezone.utc):%Y-%m-%d}" if ts else ""
+
+
+def ago(ts: float | None) -> str:
+    if not ts:
+        return "never"
+    s = time.time() - ts
+    for unit, n in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        if s >= n:
+            k = int(s // n)
+            return f"{k} {unit}{'s' if k != 1 else ''} ago"
+    return "just now"
+
+
 def fmt_time(ts: float | None) -> str:
     if not ts:
         return ""
@@ -99,7 +124,7 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
     if run_jobs is None:
         run_jobs = not inline
     env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html", "xml"]))
-    env.globals.update(fmt_date=fmt_date, fmt_time=fmt_time, contact_href=contact_href, CONTACT_LABEL=CONTACT_LABEL,
+    env.globals.update(fmt_month=fmt_month, fmt_day=fmt_day, iso_date=iso_date, ago=ago, fmt_date=fmt_date, fmt_time=fmt_time, contact_href=contact_href, CONTACT_LABEL=CONTACT_LABEL,
                        FIELD_LABEL=FIELD_LABEL, SOURCE_LABEL=SOURCE_LABEL, STATUS_LABEL=STATUS_LABEL, JOB_LABEL=JOB_LABEL,
                        LICENCE=LICENCE, year=datetime.now().year, COUNTRIES=countries(), GAPS=gapmod.GAPS, GAP_GROUPS=gapmod.grouped())
     env.filters["fromjson"] = json.loads
@@ -107,6 +132,8 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
     runner = Runner(db)
     signin_limit, signup_limit, correction_limit = auth.RateLimit(10, 600), auth.RateLimit(5, 3600), auth.RateLimit(20, 3600)
     live_limit = auth.RateLimit(60, 3600)
+    timeline_limit = auth.RateLimit(int(os.environ.get("SOURCEBOOK_TIMELINE_REFRESH_PER_HOUR", "40")), 3600)
+    trends_cache: dict[str, tuple[float, dict[str, Any]]] = {}
     discovery_limit = auth.RateLimit(int(os.environ.get("SOURCEBOOK_SEARCHES_PER_HOUR", "8")), 3600)
 
     # ------------------------------------------------------------------ helpers
@@ -426,7 +453,130 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
             by_field.setdefault(fct["field"], []).append(fct)
         lists = db.lists(user["id"]) if user else []
         saved = db.saved_in(user["id"], e["id"]) if user else []
-        return render("entity.html", request, d=d, e=e, by_field=by_field, sent=request.query_params.get("sent"), lists=lists, saved=saved, feedback=db.feedback(e["id"], user["id"] if user else None))
+        from .collect.news import KINDS, gdelt_url
+        tl_kind = request.query_params.get("tl")
+        tl_kind = tl_kind if tl_kind in KINDS else None
+        return render("entity.html", request, d=d, e=e, by_field=by_field, sent=request.query_params.get("sent"), lists=lists, saved=saved,
+                      feedback=db.feedback(e["id"], user["id"] if user else None),
+                      events=db.events(e["id"], tl_kind, limit=100), tl=db.event_summary(e["id"]), tl_kind=tl_kind, KINDS=KINDS,
+                      related=db.related_events(e), news_search=gdelt_url(e["name"], e.get("city") or ""),
+                      tl_stale=_timeline_stale(e["id"]), added=request.query_params.get("added"))
+
+    def _timeline_stale(entity_id: str) -> bool:
+        ch = db.event_check(entity_id)
+        return not ch or time.time() - ch["checked_at"] > 24 * 3600
+
+    async def timeline(request: Request) -> Response:
+        """GET: this company's timeline as HTML (for the profile to reload) or JSON (?format=json).
+        POST .../refresh: check the sources now, if not checked in the last day."""
+        from .collect.news import KINDS
+        slug, eslug = request.path_params["slug"], request.path_params["entity"]
+        d, e = db.dataset(slug), db.entity(slug, eslug)
+        user = auth.current_user(request)
+        if not can_view(d, user) or not e:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        action = request.path_params.get("action", "")
+        if action == "refresh":
+            if not _timeline_stale(e["id"]):
+                return JSONResponse({"new": 0, "fresh": True})
+            if not timeline_limit.allow(auth.client_ip(request)):
+                return JSONResponse({"new": 0, "limited": True}, status_code=429)
+            from .timeline import refresh
+            try:
+                r = await asyncio.wait_for(refresh(db, e), timeout=25)
+            except Exception:  # noqa: BLE001 - a slow source just means "try later"
+                return JSONResponse({"new": 0, "error": "sources were slow; the hourly collector will try again"})
+            return JSONResponse({"new": r["new"], "total": r["total"]})
+        tl_kind = request.query_params.get("tl")
+        tl_kind = tl_kind if tl_kind in KINDS else None
+        events = db.events(e["id"], tl_kind, limit=100)
+        if request.query_params.get("format") == "json":
+            return JSONResponse({"business": e["name"], "summary": db.event_summary(e["id"]),
+                                 "events": [{k: ev[k] for k in ("kind", "title", "url", "publisher", "source", "happened_at")} for ev in events],
+                                 "note": "Headlines and links only; follow each link for the full story."})
+        return render("_timeline.html", request, d=d, e=e, events=events, tl=db.event_summary(e["id"]), tl_kind=tl_kind, KINDS=KINDS)
+
+    async def timeline_add(request: Request) -> Response:
+        """A member adds a news story, press release or event (a link). Shown as added by a member; admins can remove it."""
+        from .collect.news import KINDS, _ts, classify
+        from .collect.site import public_host
+        slug, eslug = request.path_params["slug"], request.path_params["entity"]
+        d, e = db.dataset(slug), db.entity(slug, eslug)
+        user = auth.current_user(request)
+        if not can_view(d, user) or not e:
+            return not_found(request)
+        form = await request.form()
+        if not auth.csrf_ok(request, form):
+            return message(request, 400, "Please try again", "That form expired. Go back, refresh the page and send it again.")
+        back = f"/d/{slug}/{eslug}"
+        if request.path_params.get("event_id"):
+            if user["role"] != "admin":
+                return message(request, 403, "Admins only", "Only an administrator can remove timeline entries.")
+            db.hide_event(int(request.path_params["event_id"]))
+            return RedirectResponse(back + "#timeline", status_code=303)
+        if not correction_limit.allow(f"tl{user['id']}"):
+            return message(request, 429, "Please wait", "You have added a lot today. Try again later.")
+        url, title = str(form.get("url", "")).strip(), " ".join(str(form.get("title", "")).split())[:300]
+        when = _ts(str(form.get("date", "")))
+        kind = str(form.get("kind", ""))
+        if not re.match(r"^https?://", url) or len(url) > 1000 or not await asyncio.to_thread(public_host, url):
+            return message(request, 400, "Check the link", "Add the full web address of the story, starting with https://.")
+        if len(title) < 8 or not when or when > time.time() + 366 * 86400:
+            return message(request, 400, "Check the details", "Add a headline (at least 8 characters) and the date it happened.")
+        kind = kind if kind in KINDS and kind != "founded" else classify(title)
+        db.add_events(e["id"], [{"kind": kind, "title": title, "url": url, "source": "member", "happened_at": when,
+                                 "publisher": (urlparse(url).hostname or "").removeprefix("www.")}], user_id=user["id"])
+        return RedirectResponse(back + "?added=1#timeline", status_code=303)
+
+    async def newsfeed(request: Request) -> Response:
+        """All business news worldwide from the last week, newest first; stories naming a listed company link to it."""
+        from .collect.news import KINDS
+        kind = request.query_params.get("kind", "")
+        kind = kind if kind in KINDS else ""
+        place = request.query_params.get("from", "")[:60]
+        q = " ".join(request.query_params.get("q", "").split())[:80]
+        listed = request.query_params.get("listed") == "1"
+        try:
+            page = max(1, min(100, int(request.query_params.get("page", "1"))))
+        except ValueError:
+            page = 1
+        st = db.stream(kind or None, place or None, listed, q, page)
+        if request.url.path.startswith("/api/"):
+            for r in st["rows"]:
+                r.pop("entities", None)
+            return JSONResponse({**st, "note": "Headlines and links only, from the GDELT news index. Kept for 7 days."})
+        pages = max(1, -(-st["total"] // st["per_page"]))
+        return render("news.html", request, st=st, KINDS=KINDS, kind=kind, place=place, q=q, listed=listed, page=page, pages=min(pages, 100),
+                      last=json.loads(db.meta("news_monitor_last", "{}") or "{}"))
+
+    async def trends(request: Request) -> Response:
+        from .collect.news import KINDS, NEGATIVE, POSITIVE
+        country = request.query_params.get("in", "").upper()
+        country = country if country in dict(countries()) else ""
+        kind = request.query_params.get("kind", "")
+        kind = kind if kind in KINDS else ""
+        category = " ".join(request.query_params.get("category", "").split())[:40]
+        try:
+            days = int(request.query_params.get("days", "90"))
+        except ValueError:
+            days = 90
+        days = days if days in (7, 30, 90, 365) else 90
+        key = f"{country}|{kind}|{category}|{days}"
+        hit = trends_cache.get(key)
+        if hit and time.time() - hit[0] < 300:
+            t = hit[1]
+        else:
+            t = db.trends(country or None, kind or None, days, category or None)
+            trends_cache[key] = (time.time(), t)
+            if len(trends_cache) > 300:
+                trends_cache.clear()
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({**t, "filters": {"country": country, "kind": kind, "category": category, "days": days},
+                                 "note": "Headlines and links only. Counted from stories Sourcebook has matched to listed businesses."})
+        peak = max([w["n"] for w in t["weeks"]] or [1]) or 1
+        return render("trends.html", request, t=t, KINDS=KINDS, POSITIVE=POSITIVE, NEGATIVE=NEGATIVE, country=country, kind=kind,
+                      category=category, days=days, peak=peak, country_name=country_name, COUNTRIES=countries(),
+                      last=json.loads(db.meta("news_last_run", "{}") or "{}"))
 
     async def community(request: Request) -> Response:
         slug, eslug = request.path_params["slug"], request.path_params["entity"]
@@ -1043,6 +1193,10 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         Route("/app/monitors/{mid:int}/{action}", login_required(app_monitor_action), methods=["POST"]),
         Route("/d/{slug}", dataset), Route("/d/{slug}/{entity}", entity),
         Route("/d/{slug}/{entity}/correct", correct, methods=["POST"]),
+        Route("/d/{slug}/{entity}/timeline", timeline), Route("/d/{slug}/{entity}/timeline/{action:str}", timeline, methods=["POST"]),
+        Route("/d/{slug}/{entity}/timeline-add", login_required(timeline_add), methods=["POST"]),
+        Route("/d/{slug}/{entity}/timeline-hide/{event_id:int}", login_required(timeline_add), methods=["POST"]),
+        Route("/trends", trends), Route("/api/trends", trends), Route("/news", newsfeed), Route("/api/news", newsfeed),
         Route("/d/{slug}/{entity}/community/{action}", login_required(community), methods=["POST"]),
         Route("/robots.txt", robots), Route("/sitemap.xml", sitemap),
         Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),

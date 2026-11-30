@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Trends{% if country %} in {{ country_name(country) }}{% endif %}{% endblock %}
+{% block main %}
+<section class="ds-head slim">
+  <div class="wrap">
+    <p class="eyebrow">Market intelligence</p>
+    <h1>What’s happening{% if category %} in {{ category }}{% endif %}{% if country %} in {{ country_name(country) }}{% endif %}</h1>
+    <p class="lede">Every news story, press release and event filed on business timelines, counted and compared — who is growing, who is in trouble, and what kinds of moves are rising.</p>
+    <form class="trend-filters" action="/trends">
+      <div><label for="t-in">Country</label><select id="t-in" name="in"><option value="">All countries</option>{% for code, name in COUNTRIES %}<option value="{{ code }}" {% if code == country %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+      <div><label for="t-cat">Sector</label><input id="t-cat" name="category" value="{{ category }}" placeholder="e.g. bank, pharmacy, solar"></div>
+      <div><label for="t-kind">Kind of event</label><select id="t-kind" name="kind"><option value="">Everything</option>{% for code, (lbl, plural) in KINDS.items() %}{% if code != 'founded' %}<option value="{{ code }}" {% if code == kind %}selected{% endif %}>{{ plural }}</option>{% endif %}{% endfor %}</select></div>
+      <div><label for="t-days">Period</label><select id="t-days" name="days">{% for n, l in [(7,"Last 7 days"),(30,"Last 30 days"),(90,"Last 3 months"),(365,"Last 12 months")] %}<option value="{{ n }}" {% if n == days %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      <button class="btn primary">Show trends</button>
+    </form>
+  </div>
+</section>
+<section class="wrap page">
+  <div class="kpis">
+    <div class="kpi"><b>{{ "{:,}".format(t.total) }}</b><span>events</span></div>
+    <div class="kpi"><b>{{ "{:,}".format(t.companies) }}</b><span>businesses with news</span></div>
+    {% set pos = namespace(n=0) %}{% set neg = namespace(n=0) %}{% for k, n in t.by_kind.items() %}{% if k in POSITIVE %}{% set pos.n = pos.n + n %}{% elif k in NEGATIVE %}{% set neg.n = neg.n + n %}{% endif %}{% endfor %}
+    <div class="kpi good"><b>{{ "{:,}".format(pos.n) }}</b><span>growth signals</span></div>
+    <div class="kpi bad"><b>{{ "{:,}".format(neg.n) }}</b><span>legal & cutbacks</span></div>
+  </div>
+  {% if t.total %}
+  <div class="trend-grid">
+    <article class="card">
+      <h2>Activity by week</h2>
+      <div class="bars" role="img" aria-label="Events per week">
+        {% for w in t.weeks %}<div class="bar" title="Week of {{ fmt_date(w.start) }}: {{ w.n }} events"><span style="height:{{ (w.n / peak * 100)|round(1) }}%"></span><small>{{ fmt_day(w.start) if loop.index0 % 2 == 0 or t.weeks|length < 8 else "" }}</small></div>{% endfor %}
+      </div>
+    </article>
+    <article class="card">
+      <h2>By kind of event</h2>
+      {% set top = (t.by_kind.values()|max) if t.by_kind else 1 %}
+      <ul class="hbars">{% for k, n in t.by_kind.items()|sort(attribute='1', reverse=True) %}
+        <li><a href="/trends?in={{ country }}&category={{ category|urlencode }}&days={{ days }}&kind={{ k }}">{{ KINDS[k][1] if k in KINDS else k }}</a><span class="hb"><i class="k-{{ k }}" style="width:{{ (n / top * 100)|round(1) }}%"></i></span><b>{{ "{:,}".format(n) }}</b></li>{% endfor %}</ul>
+    </article>
+  </div>
+  <article class="card">
+    <h2>Most in the news <span class="muted small-h">last 7 days, compared with the week before</span></h2>
+    <table class="tbl"><thead><tr><th>Business</th><th>Sector</th><th>Country</th><th class="num">This week</th><th class="num">Change</th><th class="num">Legal / cutbacks</th><th class="num">In period</th></tr></thead><tbody>
+      {% for m in t.movers %}<tr><td><a href="/d/{{ m.dataset }}/{{ m.slug }}#timeline"><b>{{ m.name }}</b></a></td><td>{{ m.products[0] if m.products else "" }}</td><td>{{ country_name(m.country) if m.country else "" }}</td>
+        <td class="num">{{ m.week }}</td><td class="num {{ 'up' if m.week > m.prev else 'down' if m.week < m.prev }}">{% if m.week > m.prev %}▲ {{ m.week - m.prev }}{% elif m.week < m.prev %}▼ {{ m.prev - m.week }}{% else %}–{% endif %}</td>
+        <td class="num {{ 'neg' if m.negative }}">{{ m.negative }}</td><td class="num">{{ m.total }}</td></tr>{% endfor %}
+    </tbody></table>
+  </article>
+  <article class="card">
+    <h2>Latest events</h2>
+    <ol class="news-list">{% for ev in t.latest %}
+      <li><time datetime="{{ iso_date(ev.happened_at) }}">{{ fmt_date(ev.happened_at) }}</time><div><span class="tl-kind k-{{ ev.kind }}">{{ KINDS[ev.kind][0] if ev.kind in KINDS else ev.kind }}</span>
+        <a href="/d/{{ ev.dataset }}/{{ ev.slug }}#timeline"><b>{{ ev.name }}</b></a>: <a class="tl-title" href="{{ ev.url }}" rel="nofollow noopener" target="_blank">{{ ev.title }}</a><p class="tl-src">{{ ev.publisher }}</p></div></li>{% endfor %}</ol>
+  </article>
+  {% else %}
+  <div class="empty"><h3>No events for these filters yet</h3><p>The news monitor runs every hour and fills business timelines over time. <a href="/news">See all business news this week →</a></p></div>
+  {% endif %}
+  <p class="fine">Counted from news coverage (GDELT), companies’ own press feeds, Wikidata and members’ additions, matched to businesses by name. Coverage favours larger businesses. <a href="/api/trends?in={{ country }}&kind={{ kind }}&category={{ category|urlencode }}&days={{ days }}">Download as JSON</a>.</p>
+</section>
+{% endblock %}

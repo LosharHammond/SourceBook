@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Business news worldwide{% endblock %}
+{% block main %}
+<section class="ds-head slim">
+  <div class="wrap">
+    <p class="eyebrow">Monitored every hour · {{ "{:,}".format(st.total) }} stories this week</p>
+    <h1>Business news, worldwide</h1>
+    <p class="lede">Deals, funding, launches, results, leadership changes, layoffs, legal action and industry events from news outlets in 100+ languages. Stories that name a business on Sourcebook are added to its timeline{% if st.listed %} — {{ "{:,}".format(st.listed) }} this week{% endif %}.</p>
+    <form class="news-search" action="/news" role="search">
+      <label class="sr" for="nq">Search headlines</label>
+      <input id="nq" name="q" value="{{ q }}" placeholder="Company, industry or place — e.g. cocoa, MTN, Lagos">
+      {% if kind %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
+      <button class="btn primary">Search news</button>
+    </form>
+  </div>
+</section>
+<section class="wrap page">
+  <nav class="facets" aria-label="Kind of story">
+    <a class="facet{{ ' on' if not kind }}" href="/news?q={{ q|urlencode }}{{ '&listed=1' if listed }}">All</a>
+    {% for code, (lbl, plural) in KINDS.items() %}{% if st.kinds.get(code) %}<a class="facet{{ ' on' if kind == code }}" href="/news?kind={{ code }}&q={{ q|urlencode }}{{ '&listed=1' if listed }}">{{ plural }} <b>{{ "{:,}".format(st.kinds[code]) }}</b></a>{% endif %}{% endfor %}
+  </nav>
+  <div class="news-tools">
+    <a class="facet{{ ' on' if listed }}" href="/news?kind={{ kind }}&q={{ q|urlencode }}{{ '' if listed else '&listed=1' }}">{{ "✓ " if listed }}Only businesses on Sourcebook</a>
+    {% if st.places %}<form action="/news" class="inline-form"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="q" value="{{ q }}">{% if listed %}<input type="hidden" name="listed" value="1">{% endif %}
+      <label class="sr" for="nfrom">Outlet country</label><select id="nfrom" name="from" onchange="this.form.submit()"><option value="">News from every country</option>{% for p in st.places %}<option value="{{ p.name }}" {% if p.name == place %}selected{% endif %}>{{ p.name }} ({{ p.n }})</option>{% endfor %}</select></form>{% endif %}
+    <a class="act" href="/api/news?kind={{ kind }}&q={{ q|urlencode }}">JSON</a>
+  </div>
+  {% if st.rows %}
+  <ol class="news-list">
+    {% for r in st.rows %}
+    <li>
+      <time datetime="{{ iso_date(r.happened_at) }}">{{ ago(r.happened_at) }}</time>
+      <div>
+        <span class="tl-kind k-{{ r.kind }}">{{ KINDS[r.kind][0] if r.kind in KINDS else r.kind }}</span>
+        <a class="tl-title" href="{{ r.url }}" rel="nofollow noopener" target="_blank">{{ r.title }}</a>
+        <p class="tl-src">{{ r.publisher }}{% if r.source_country %} · {{ r.source_country }}{% endif %}{% if r.lang and r.lang != 'English' %} · translated from {{ r.lang }}{% endif %}
+          {% for co in r.companies %} · <a class="co-link" href="/d/{{ co.dataset }}/{{ co.slug }}#timeline">{{ co.name }} on Sourcebook →</a>{% endfor %}</p>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% if pages > 1 %}
+  <nav class="pager" aria-label="Pages">{% set base = "/news?kind=" ~ kind ~ "&q=" ~ (q|urlencode) ~ ("&listed=1" if listed else "") ~ ("&from=" ~ (place|urlencode) if place else "") %}
+    {% if page > 1 %}<a class="btn" href="{{ base }}&page={{ page - 1 }}">← Newer</a>{% endif %}<span class="muted">Page {{ page }} of {{ pages }}</span>{% if page < pages %}<a class="btn" href="{{ base }}&page={{ page + 1 }}">Older →</a>{% endif %}
+  </nav>{% endif %}
+  {% else %}
+  <div class="empty"><h3>No stories {% if q or kind or listed or place %}match these filters{% else %}yet{% endif %}</h3>
+    <p>{% if q or kind or listed or place %}<a href="/news">Show all business news</a>{% else %}The news monitor runs every hour; the first stories appear after its next run.{% endif %}</p></div>
+  {% endif %}
+  <p class="fine">Headlines and links from the <a href="https://www.gdeltproject.org/">GDELT Project</a>’s news index; follow each link for the full story. Sourcebook matches a story to a business only when the headline names it. Last update: {{ ago(last.at) if last.at else "not yet" }}.</p>
+</section>
+{% endblock %}
