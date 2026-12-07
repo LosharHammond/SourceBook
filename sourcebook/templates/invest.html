@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Invest — businesses raising money and the investors looking for them{% endblock %}
+{% block description %}Businesses list the investment they want; investors list what they fund. Sourcebook matches the two and makes the introduction.{% endblock %}
+{% block main %}
+<section class="ds-head slim inv-head">
+  <div class="wrap">
+    <p class="eyebrow">Investment marketplace</p>
+    <h1>Raise money, or find something to invest in</h1>
+    <p class="lede">Businesses say how much they want to raise and what for. Investors say what they fund, where, and how much. Sourcebook shows each side its best matches, and you choose who to be introduced to.</p>
+    <div class="inv-ctas">
+      <a class="btn primary big" href="/invest/raise/new">List a business for investment</a>
+      <a class="btn big" href="/invest/investor/new">List yourself as an investor</a>
+    </div>
+    <dl class="inv-stats">
+      <div><dt>Businesses raising</dt><dd>{{ "{:,}".format(stats.raises) }}</dd></div>
+      <div><dt>Being sought</dt><dd>{{ usd(stats.sought) or "$0" }}</dd></div>
+      <div><dt>Investors</dt><dd>{{ "{:,}".format(stats.investors) }}</dd></div>
+      <div><dt>Introductions made</dt><dd>{{ "{:,}".format(stats.connections) }}</dd></div>
+    </dl>
+  </div>
+</section>
+<section class="wrap page">
+  {% if mine and (mine.raises or mine.investors or mine.pending) %}
+  <div class="card inv-mine">
+    <div class="inv-mine-head"><h2>Your listings</h2><a class="btn small{{ ' primary' if mine.pending }}" href="/invest/inbox">Introductions{% if mine.pending %} · {{ mine.pending }} waiting{% endif %}</a></div>
+    <ul class="inv-mine-list">
+      {% for r in mine.raises %}<li><a href="/invest/raise/{{ r.id }}">{{ r.company }}</a> <span class="chip">Raising {{ usd(r.amount_usd) }}</span>{% if r.status != 'open' %} <span class="chip warn">{{ r.status }}</span>{% endif %}</li>{% endfor %}
+      {% for i in mine.investors %}<li><a href="/invest/investor/{{ i.id }}">{{ i.name }}</a> <span class="chip">{{ LABEL[i.kind] }}</span>{% if i.status != 'open' %} <span class="chip warn">{{ i.status }}</span>{% endif %}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  <nav class="inv-tabs" aria-label="Listings">
+    <a class="{{ 'on' if tab == 'raises' }}" href="/invest">Businesses raising</a>
+    <a class="{{ 'on' if tab == 'investors' }}" href="/invest?tab=investors">Investors</a>
+  </nav>
+  <form class="inv-filter" method="get" action="/invest">
+    {% if tab == 'investors' %}<input type="hidden" name="tab" value="investors">{% endif %}
+    <label class="sr" for="iq">Search</label><input id="iq" name="q" value="{{ f.q }}" placeholder="{{ 'Name, focus or thesis' if tab == 'investors' else 'Business, product or idea' }}">
+    <select name="sector" aria-label="Sector"><option value="">Every sector</option>{% for k, l in SECTORS %}<option value="{{ k }}" {% if f.sector == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+    <select name="in" aria-label="Country"><option value="">Every country</option>{% for code, name in COUNTRY_LIST %}<option value="{{ code }}" {% if f['in'] == code %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+    <select name="stage" aria-label="Stage"><option value="">Any stage</option>{% for k, l in STAGES %}<option value="{{ k }}" {% if f.stage == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+    {% if tab == 'investors' %}<select name="kind" aria-label="Kind of investor"><option value="">Any kind</option>{% for k, l in KINDS %}<option value="{{ k }}" {% if f.kind == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+    {% else %}<select name="instrument" aria-label="Kind of investment"><option value="">Any kind of investment</option>{% for k, l in INSTRUMENTS %}<option value="{{ k }}" {% if f.instrument == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>{% endif %}
+    <input name="amount" value="{{ f.amount }}" placeholder="{{ 'Cheque size, e.g. 50k' if tab == 'investors' else 'I can invest, e.g. 50k' }}" aria-label="Amount in US dollars">
+    <button class="btn primary">Filter</button>
+  </form>
+  <p class="fine">{{ "{:,}".format(total) }} {{ 'investor' if tab == 'investors' else 'business' }}{{ '' if total == 1 else ('s' if tab == 'investors' else 'es') }}{% if query and query != 'tab=investors' %} match these filters · <a href="/invest{{ '?tab=investors' if tab == 'investors' }}">clear</a>{% endif %}</p>
+  {% if rows %}
+  <div class="inv-grid">
+    {% for x in rows %}
+    {% if tab == 'raises' %}
+    <a class="inv-card" href="/invest/raise/{{ x.id }}">
+      <div class="inv-amt">{{ usd(x.amount_usd) }}<span>{{ LABEL[x.instrument] }}</span></div>
+      <h3>{{ x.company }}</h3>
+      <p>{{ x.headline }}</p>
+      <div class="chips"><span class="chip">{{ LABEL[x.sector] }}</span><span class="chip">{{ LABEL[x.stage] }}</span><span class="chip">{{ x.city ~ ', ' if x.city }}{{ country_name(x.country) }}</span>{% if x.entity_slug %}<span class="chip link">On Sourcebook</span>{% endif %}</div>
+      <p class="fine">Listed {{ ago(x.created_at) }}{% if x.min_ticket_usd %} · from {{ usd(x.min_ticket_usd) }}{% endif %}</p>
+    </a>
+    {% else %}
+    <a class="inv-card investor" href="/invest/investor/{{ x.id }}">
+      <div class="inv-amt">{% if x.ticket_min_usd or x.ticket_max_usd %}{{ usd(x.ticket_min_usd) or 'Up to' }}{{ '–' if x.ticket_min_usd and x.ticket_max_usd }}{{ usd(x.ticket_max_usd) or '+' }}{% else %}Any size{% endif %}<span>{{ LABEL[x.kind] }}</span></div>
+      <h3>{{ x.name }}</h3>
+      <p>{{ x.headline }}</p>
+      <div class="chips">{% for s in x.sectors[:3] %}<span class="chip">{{ LABEL[s] }}</span>{% else %}<span class="chip">Any sector</span>{% endfor %}{% if x.sectors|length > 3 %}<span class="chip more">+{{ x.sectors|length - 3 }}</span>{% endif %}
+        <span class="chip">{% if x.countries %}{{ country_name(x.countries[0]) }}{% if x.countries|length > 1 %} +{{ x.countries|length - 1 }}{% endif %}{% else %}Worldwide{% endif %}</span></div>
+      <p class="fine">Joined {{ ago(x.created_at) }}</p>
+    </a>
+    {% endif %}
+    {% endfor %}
+  </div>
+  {% if pages > 1 %}<nav class="pager">{% if page > 1 %}<a class="btn small" href="/invest?{{ query }}{{ '&' if query }}page={{ page - 1 }}">← Newer</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page < pages %}<a class="btn small" href="/invest?{{ query }}{{ '&' if query }}page={{ page + 1 }}">Older →</a>{% endif %}</nav>{% endif %}
+  {% else %}
+  <div class="empty card">
+    {% if tab == 'raises' %}<h2>No businesses here yet</h2><p>Be the first: list what you're raising and investors who fit will see it.</p><a class="btn primary" href="/invest/raise/new">List a business for investment</a>
+    {% else %}<h2>No investors here yet</h2><p>Describe what you fund and Sourcebook will show you every business that fits.</p><a class="btn primary" href="/invest/investor/new">List yourself as an investor</a>{% endif %}
+  </div>
+  {% endif %}
+  {% include "_invest_notice.html" %}
+</section>
+{% endblock %}

@@ -110,16 +110,16 @@ def grow(db,pool,target=20000,per_sector=100,seconds=1500,max_db_mb=420,log=prin
             need=max(0,per_sector-have[(cc,sector)])
             db.set_meta(cursor_key,str(cursor))
         if examined and examined%250<50:size=database_bytes(db)
-        if time.monotonic()-last_report>=60:
+        if time.monotonic()-last_report>=300:
             publish_report(db,have,available,release,per_sector,added,'collecting',False,max_db_mb,log=log)
             last_report=time.monotonic()
         log(f'Coverage {cc}/{sector}: {have.get((cc,sector),0)}/{per_sector}; {added} new this run',flush=True)
     if requested_only and reason=='coverage_complete': reason='requested_updates_complete'
-    return publish_report(db,have,available,release,per_sector,added,reason,limited,max_db_mb)
+    return publish_report(db,have,available,release,per_sector,added,reason,limited,max_db_mb,fresh=True)
 
-def publish_report(db,have,available,release,per_sector=100,added=0,reason='collecting',limited=False,max_db_mb=420,log=print):
+def publish_report(db,have,available,release,per_sector=100,added=0,reason='collecting',limited=False,max_db_mb=420,log=print,fresh=False):
     from .pages import countries
-    have=counts(db)  # Other crawler workers may have saved listings while this run was collecting.
+    if fresh or not have: have=counts(db)  # a full recount only at the end: it scans every business, which slows the site on a small database
     all_codes=sorted(set(dict(countries()))|{cc for cc,_ in available})
     if reason=='coverage_complete' and any(have.get((cc,key),0)<per_sector for cc in all_codes for key,_,_ in SECTORS): reason='source_shortage'
     report={'at':time.time(),'target':per_sector,'release':release,'new':added,'database_mb':round(database_bytes(db)/1024**2,1),

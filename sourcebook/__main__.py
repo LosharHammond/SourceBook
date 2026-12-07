@@ -55,6 +55,8 @@ def main() -> None:
     nw.add_argument("--limit", type=int, default=2000, help="most companies to check in this run")
     nw.add_argument("--workers", type=int, default=4)
     nw.add_argument("--monitor", action="store_true", help="first collect all business news worldwide from the last 75 minutes")
+    mt = sub.add_parser("maintain", help="prune short-lived data, reclaim space, precompute page counts and home figures")
+    mt.add_argument("--no-vacuum", action="store_true")
     ma = sub.add_parser("make-admin", help="give an existing account admin rights")
     ma.add_argument("email")
     a = p.parse_args()
@@ -118,6 +120,9 @@ def main() -> None:
         if a.monitor:
             print(_asyncio.run(_monitor(db)))
         print(_asyncio.run(_news_run(db, minutes=a.minutes, limit=a.limit, workers=a.workers)))
+    elif a.cmd == "maintain":
+        from .maintain import run as _maintain
+        _maintain(db, do_vacuum=not a.no_vacuum)
     elif a.cmd == "make-admin":
         user = db.user(email=a.email)
         if not user:

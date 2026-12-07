@@ -106,6 +106,10 @@ CREATE TABLE IF NOT EXISTS company_events (
 CREATE INDEX IF NOT EXISTS company_events_entity ON company_events(entity, happened_at);
 CREATE INDEX IF NOT EXISTS company_events_time ON company_events(happened_at);
 CREATE INDEX IF NOT EXISTS company_events_kind ON company_events(kind, happened_at);
+CREATE TABLE IF NOT EXISTS dataset_counts (
+  slug TEXT PRIMARY KEY REFERENCES datasets(slug) ON DELETE CASCADE,
+  n INTEGER NOT NULL, updated_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS news_stream (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   url TEXT NOT NULL UNIQUE, title TEXT NOT NULL, kind TEXT NOT NULL, publisher TEXT DEFAULT '', lang TEXT DEFAULT '',
@@ -126,6 +130,9 @@ CREATE TABLE IF NOT EXISTS business_votes (
 """
 
 # columns added after the first release: (table, column, declaration)
+from .invest import SCHEMA as _INVEST_SCHEMA, SERIAL as _INVEST_SERIAL  # noqa: E402  (no runtime import back into db)
+SCHEMA += _INVEST_SCHEMA
+
 MIGRATIONS = [
     ("datasets", "owner", "INTEGER"),
     ("datasets", "status", "TEXT DEFAULT 'published'"),   # draft → building → review → published / rejected
@@ -181,7 +188,7 @@ def default_path() -> Path:
 STOP = {"in", "the", "of", "and", "for", "a", "an", "to", "near", "suppliers", "supplier", "companies", "company", "list", "who"}
 
 
-SCHEMA_VERSION = "7"   # raise when SCHEMA or MIGRATIONS change, so PostgreSQL re-applies them once
+SCHEMA_VERSION = "8"   # raise when SCHEMA or MIGRATIONS change, so PostgreSQL re-applies them once
 
 
 def pg_schema_sql() -> str:
@@ -196,7 +203,7 @@ def pg_schema_sql() -> str:
 
 
 # tables whose rows get a new id from the database (cursor.lastrowid)
-_SERIAL = {"news_stream", "company_events", "facts", "corrections", "users", "jobs", "lists", "crawl_targets", "searches", "monitors"}
+_SERIAL = {"news_stream", "company_events", "facts", "corrections", "users", "jobs", "lists", "crawl_targets", "searches", "monitors"} | _INVEST_SERIAL
 _pools: dict[str, Any] = {}
 
 
@@ -334,16 +341,48 @@ class DB:
                       (slug, title, summary, country, json.dumps(definition), time.time(), int(demo)))
 
     def datasets(self, status: str | None = "published", owner: int | None = None) -> list[dict[str, Any]]:
-        """Published pages by default; status=None for every page; owner= to limit to one user's pages."""
+        """Published pages by default; status=None for every page; owner= to limit to one user's pages.
+        Counts come from dataset_counts (kept up to date) so listing pages never recounts every business."""
         where, args = [], []
         if status:
             where.append("d.status=?"); args.append(status)
         if owner is not None:
             where.append("d.owner=?"); args.append(owner)
-        sql = ("SELECT d.*, (SELECT COUNT(*) FROM entities e WHERE e.dataset=d.slug AND e.hidden=0) AS n FROM datasets d"
+        sql = ("SELECT d.*, dc.n AS n, dc.updated_at AS counted_at FROM datasets d LEFT JOIN dataset_counts dc ON dc.slug=d.slug"
                + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY lower(d.title)")
         with self.conn() as c:
-            return [dict(r) for r in c.execute(sql, args).fetchall()]
+            rows = [dict(r) for r in c.execute(sql, args).fetchall()]
+        now = time.time()
+        stale = [r["slug"] for r in rows if r["n"] is None
+                 or ((r.get("built_at") or 0) > (r["counted_at"] or 0) and now - (r["counted_at"] or 0) > 600)]
+        if stale and len(stale) == len(rows) and len(rows) > 10 and status is None and owner is None:
+            fresh = self.recount(None)                # first run after an upgrade: one grouped count for every page
+            for r in rows:
+                r["n"] = fresh.get(r["slug"], 0)
+            stale = []
+        if stale:
+            fresh = self.recount(stale[:10])          # at most every 10 minutes per page; the hourly job recounts everything
+            for r in rows:
+                if r["slug"] in fresh:
+                    r["n"] = fresh[r["slug"]]
+        for r in rows:
+            r["n"] = int(r["n"] or 0)
+            r.pop("counted_at", None)
+        return rows
+
+    def recount(self, slugs: list[str] | None = None) -> dict[str, int]:
+        """Count each page's visible businesses (all pages when slugs is None) and store the result."""
+        now = time.time()
+        with self.conn() as c:
+            if slugs is None:
+                got = {r[0]: int(r[1]) for r in c.execute("SELECT dataset, COUNT(*) FROM entities WHERE hidden=0 AND demo=0 GROUP BY dataset")}
+                got.update({r[0]: 0 for r in c.execute("SELECT slug FROM datasets") if r[0] not in got})
+            else:
+                got = {s: int(c.execute("SELECT COUNT(*) FROM entities WHERE dataset=? AND hidden=0 AND demo=0", (s,)).fetchone()[0]) for s in slugs}
+            for slug, n in got.items():
+                c.execute("INSERT INTO dataset_counts(slug,n,updated_at) VALUES(?,?,?) ON CONFLICT(slug) DO UPDATE SET n=excluded.n, updated_at=excluded.updated_at",
+                          (slug, n, now))
+        return got
 
     def create_dataset(self, slug: str, title: str, summary: str, country: str, definition: dict[str, Any], owner: int | None,
                        status: str = "draft") -> str:
@@ -848,6 +887,9 @@ class DB:
     def finish_job(self, jid: int, status: str, stats: dict[str, Any] | None = None) -> None:
         with self.conn() as c:
             c.execute("UPDATE jobs SET status=?, stats=?, finished_at=? WHERE id=?", (status, json.dumps(stats or {}), time.time(), jid))
+            row = c.execute("SELECT dataset FROM jobs WHERE id=?", (jid,)).fetchone()
+        if row and self.dataset(row[0]):
+            self.recount([row[0]])                     # the page's business count is current as soon as its build ends
 
     def cancel_job(self, jid: int) -> None:
         with self.conn() as c:
@@ -918,8 +960,14 @@ class DB:
             return int(c.execute("SELECT COUNT(*) FROM entities WHERE created_at>=? AND hidden=0 AND demo=0", (ts,)).fetchone()[0])
 
     def entity_count(self) -> int:
+        """All visible businesses, from the stored per-page counts (recounting 280,000+ rows takes seconds on a small database)."""
         with self.conn() as c:
-            return int(c.execute("SELECT COUNT(*) FROM entities WHERE hidden=0 AND demo=0").fetchone()[0])
+            n = c.execute("SELECT COUNT(*), COALESCE(SUM(n),0) FROM dataset_counts").fetchone()
+            if not n[0]:
+                return int(c.execute("SELECT COUNT(*) FROM entities WHERE hidden=0 AND demo=0").fetchone()[0])
+        self.datasets(status=None)            # brings any changed page up to date first
+        with self.conn() as c:
+            return int(c.execute("SELECT COALESCE(SUM(n),0) FROM dataset_counts").fetchone()[0])
 
     def daily_new(self, days: int = 14) -> list[tuple[str, int]]:
         with self.conn() as c:
@@ -1088,8 +1136,8 @@ class DB:
                     return m.group(1)
         return ""
 
-    def add_stream(self, stories: list[dict[str, Any]], keep_days: int = 7) -> int:
-        """All business news of the last week (headline, link, kind), whether or not the company is listed yet."""
+    def add_stream(self, stories: list[dict[str, Any]], keep_days: int = 3) -> int:
+        """All business news of the last three days (headline, link, kind), whether or not the company is listed yet."""
         now, added = time.time(), 0
         with self.conn() as c:
             for st in stories:

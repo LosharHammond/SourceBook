@@ -21,5 +21,12 @@
 </tbody></table>
 {% endif %}
 {% else %}<p class="notice plain">The balanced collection is being prepared. Its first saved country-and-sector report will appear here after the importer runs.</p>{% endif %}
+{% if storage.tables %}
+<h2 id="storage">Database storage</h2>
+<p class="fine">Measured {{ fmt_date(storage.at) }}: {{ storage.database_mb }} MB in use{% if report.storage_limit_mb %} of the {{ report.storage_limit_mb }} MB collection budget{% endif %}.{% if storage.before_mb %} Hourly maintenance reclaimed {{ (storage.before_mb - storage.database_mb)|round(1) }} MB.{% endif %}</p>
+<table class="table"><thead><tr><th>Table</th><th>Rows (approx.)</th><th>Size incl. indexes</th></tr></thead><tbody>
+{% for t in storage.tables[:12] %}<tr><td>{{ t.table }}</td><td>{{ "{:,}".format(t.rows) }}</td><td>{{ t.mb if t.mb is not none else '–' }}{% if t.mb is not none %} MB{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
 </section>
 {% endblock %}

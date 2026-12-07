@@ -14,7 +14,7 @@ name: Sourcebook crawler
 on:
   push:
     branches: [main]
-    paths: ["sourcebook/catalog.py", "sourcebook/coverage.py", "sourcebook/collect/overture.py", ".github/workflows/sourcebook-crawler.yml"]
+    paths: ["sourcebook/catalog.py", "sourcebook/coverage.py", "sourcebook/maintain.py", "sourcebook/collect/overture.py", ".github/workflows/sourcebook-crawler.yml"]
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
@@ -44,6 +44,9 @@ jobs:
       # Cache a larger balanced source pool for each published Overture release.
       - name: Record collection start
         run: python -m sourcebook.pipeline worldwide running
+      - name: Free space and precompute page figures
+        timeout-minutes: 15
+        run: python -m sourcebook maintain
       - id: release
         run: python -c "from sourcebook.collect.overture import latest_release; print('id='+latest_release())" >> "$GITHUB_OUTPUT"
       - name: Restore the worldwide places pool
@@ -74,9 +77,9 @@ jobs:
           DATABASE_SCHEMA: sourcebook
         run: |
           test -n "$DATABASE_URL" || { echo "Add the SOURCEBOOK_DATABASE_URL secret first."; exit 1; }
-          python -m sourcebook places --coverage --pool .cache/overture-sector-pool.parquet --per-sector 100 --target 20000 --minutes ${{ steps.pool-cache.outputs.cache-hit == 'true' && '20' || '5' }} --max-db-mb 420
+          python -m sourcebook places --coverage --pool .cache/overture-sector-pool.parquet --per-sector 100 --target 20000 --minutes ${{ steps.pool-cache.outputs.cache-hit == 'true' && '20' || '5' }} --max-db-mb ${{ vars.SOURCEBOOK_MAX_DB_MB || '470' }}
       - name: Continue daily growth beyond initial coverage
-        run: python -m sourcebook places --daily --target 1000 --pool .cache/overture-sector-pool.parquet --minutes 5 --max-db-mb 420
+        run: python -m sourcebook places --daily --target 1000 --pool .cache/overture-sector-pool.parquet --minutes 5 --max-db-mb ${{ vars.SOURCEBOOK_MAX_DB_MB || '470' }}
       - name: Crawl
         env:
           DATABASE_URL: ${{ secrets.SOURCEBOOK_DATABASE_URL }}
@@ -89,6 +92,9 @@ jobs:
           # A real CC0 seed catalogue, then at least the daily growth target where sources permit.
           python -m sourcebook catalog --target 1500 --daily --minutes 5
           python -m sourcebook crawl --minutes 10
+      - name: Update page counts and home figures
+        if: always()
+        run: python -m sourcebook maintain --no-vacuum
       - name: Record collection outcome
         if: always()
         run: python -m sourcebook.pipeline worldwide ${{ job.status }}

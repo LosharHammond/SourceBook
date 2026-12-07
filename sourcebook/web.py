@@ -27,6 +27,8 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
+from html import escape
+from . import invest, invest_web
 from starlette.concurrency import run_in_threadpool
 from functools import wraps
 
@@ -48,6 +50,9 @@ FIELD_LABEL = {**CONTACT_LABEL, "name": "Name", "city": "Town or city", "address
 STATUS_LABEL = {"draft": "Draft", "building": "Building", "review": "Waiting for review", "published": "Public", "rejected": "Not approved",
                 "discovered": "Found by search"}
 JOB_LABEL = {"queued": "Waiting to start", "running": "Running", "done": "Finished", "failed": "Failed", "cancelled": "Stopped"}
+# Pages that look the same for every visitor who isn't signed in (no location-based defaults, no forms).
+CDN_PAGES = {"home.html", "coverage.html", "news.html", "trends.html", "api.html", "dataset.html", "entity.html",
+             "invest.html", "invest_request.html", "invest_investor.html"}
 DAILY_BUILDS = int(os.environ.get("SOURCEBOOK_DAILY_BUILDS", "5"))
 MAX_PAGES_PER_MEMBER = int(os.environ.get("SOURCEBOOK_MAX_PAGES", "20"))
 
@@ -112,6 +117,15 @@ def site_url(request: Request) -> str:
     return os.environ.get("SOURCEBOOK_PUBLIC_URL") or str(request.base_url).rstrip("/")
 
 
+class CachedStatic(StaticFiles):
+    """Stylesheets, icons and scripts are cached by browsers and the CDN for a day, so they never wake the server."""
+    async def get_response(self, path: str, scope: Any) -> Response:
+        resp = await super().get_response(path, scope)
+        if resp.status_code == 200:
+            resp.headers["Cache-Control"] = "public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800"
+        return resp
+
+
 def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
     seed_catalog = db is None
     db = db or DB()
@@ -138,11 +152,29 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
     discovery_limit = auth.RateLimit(int(os.environ.get("SOURCEBOOK_SEARCHES_PER_HOUR", "8")), 3600)
 
     # ------------------------------------------------------------------ helpers
+    class LazyCsrf:
+        """The form token is only created (and a session cookie only set) on pages that actually show a form,
+        so pages for visitors who aren't signed in can be served from the CDN."""
+        def __init__(self, request: Request) -> None:
+            self.request = request
+        def __str__(self) -> str:
+            return auth.csrf_token(self.request)
+        def __html__(self) -> str:
+            return str(self)
+
     def render(name: str, request: Request, status: int = 200, **ctx: Any) -> HTMLResponse:
         user = auth.current_user(request)
-        html = env.get_template(name).render(request=request, base=site_url(request), user=user, csrf=auth.csrf_token(request),
-                                             path=request.url.path, **ctx)
-        return HTMLResponse(html, status_code=status, headers={"Cache-Control":"private, no-store", "Vary":"X-Vercel-IP-Country"})
+        shareable = (status == 200 and request.method == "GET" and not user and not request.session and name in CDN_PAGES
+                     and "flash" not in request.query_params)
+        # On shared pages, forms get their token from /csrf when they're used (see base.html)
+        html = env.get_template(name).render(request=request, base=site_url(request), user=user,
+                                             csrf="" if shareable else LazyCsrf(request), path=request.url.path, **ctx)
+        shared = shareable and not request.session
+        if shared:   # same page for every anonymous visitor: the CDN serves it, refreshing in the background
+            headers = {"Cache-Control": "public, max-age=0, s-maxage=120, stale-while-revalidate=600"}
+        else:
+            headers = {"Cache-Control": "private, no-store", "Vary": "X-Vercel-IP-Country"}
+        return HTMLResponse(html, status_code=status, headers=headers)
 
     def message(request: Request, status: int, title: str, text: str) -> HTMLResponse:
         return render("message.html", request, status, title=title, message=text)
@@ -244,18 +276,18 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
     home_cache: dict[str, Any] = {"at": 0.0}
 
     def home(request: Request) -> Response:
+        """Figures come from home_stats, precomputed hourly by `python -m sourcebook maintain`; never counted per visit."""
         if "datasets" not in home_cache or time.monotonic() - home_cache["at"] > 120:
-            sets=db.home_directory()
-            by_country={}
-            for d in sets:
-                if not d['country'] or not d['n']: continue
-                cur=by_country.setdefault(d['country'], {'title':country_name(d['country']), 'n':0, 'slug':d['slug'], 'best':0})
-                cur['n']+=d['n']
-                if d['slug'].startswith('businesses-') or d['n']>cur['best'] and not cur['slug'].startswith('businesses-'):
-                    cur['slug'],cur['best']=d['slug'],d['n']
-            home_cache.update(at=time.monotonic(), datasets=sorted(by_country.values(),key=lambda d:d['title']),
-                              recent=sorted((d for d in sets if d['status']=='discovered'),key=lambda d:d['built_at'] or 0,reverse=True)[:8],
-                              total=sum(d['n'] for d in sets),today=sum(d['today'] for d in sets))
+            from . import maintain
+            try:
+                stats = json.loads(db.meta("home_stats", "") or "{}")
+            except ValueError:
+                stats = {}
+            if not stats.get("datasets"):
+                stats = maintain.home_stats(db)          # first visit on a new database only
+            if stats.get("day") != int(time.time() // 86400) * 86400:
+                stats["today"] = 0                       # a new UTC day began since the last hourly update
+            home_cache.update(at=time.monotonic(), **{k: stats.get(k) for k in ("datasets", "recent", "total", "today")})
         c=home_cache
         return render('home.html',request,datasets=c['datasets'],recent=c['recent'],total=c['total'],today=c['today'],country_count=len(c['datasets']))
 
@@ -264,7 +296,8 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         code=request.query_params.get('in','').upper()
         selected=next((row for row in report.get('countries',[]) if row['code']==code),None)
         from .pipeline import health
-        return render('coverage.html',request,pipelines=health(db),report=report,selected=selected,code=code,country_name=country_name)
+        storage=json.loads(db.meta('storage_report','{}') or '{}')
+        return render('coverage.html',request,pipelines=health(db),report=report,selected=selected,code=code,country_name=country_name,storage=storage)
 
     def search(request: Request) -> Response:
         """Only saved data on the critical path. Remote discovery starts after the page is visible."""
@@ -461,7 +494,8 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
                       feedback=db.feedback(e["id"], user["id"] if user else None),
                       events=db.events(e["id"], tl_kind, limit=100), tl=db.event_summary(e["id"]), tl_kind=tl_kind, KINDS=KINDS,
                       related=db.related_events(e), news_search=gdelt_url(e["name"], e.get("city") or ""),
-                      tl_stale=_timeline_stale(e["id"]), added=request.query_params.get("added"))
+                      tl_stale=_timeline_stale(e["id"]), added=request.query_params.get("added"),
+                      raising=invest.for_entity(db, e["id"]), usd=invest.fmt_usd, INVEST_LABEL=invest.LABEL)
 
     def _timeline_stale(entity_id: str) -> bool:
         ch = db.event_check(entity_id)
@@ -680,22 +714,25 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
                 records += [record(e, base, d["slug"]) for e in db.entities(d["slug"]) if lacks in e["gap_codes"]]
         return csv_response(records, f"businesses-without-{lacks.replace('_', '-')}.csv")
 
+    _sample_cache: dict[str, Any] = {}
+
+    def api_sample() -> dict[str, Any] | None:
+        """One real listed business for the examples: one indexed lookup, remembered for an hour."""
+        if "row" in _sample_cache and _sample_cache["at"] > time.monotonic() - 3600:
+            return _sample_cache["row"]
+        with db.conn() as c:
+            row = c.execute("""SELECT e.dataset, e.slug, e.name FROM entities e JOIN datasets d ON d.slug=e.dataset
+                               WHERE d.slug='businesses-gb' AND d.status IN ('published','discovered') AND e.hidden=0 AND e.demo=0 LIMIT 1""").fetchone() \
+                or c.execute("""SELECT e.dataset, e.slug, e.name FROM entities e JOIN datasets d ON d.slug=e.dataset
+                               WHERE d.status IN ('published','discovered') AND e.hidden=0 AND e.demo=0 LIMIT 1""").fetchone()
+        _sample_cache.update(at=time.monotonic(), row=({"dataset": row[0], "slug": row[1], "name": row[2]} if row else None))
+        return _sample_cache["row"]
+
     async def api_docs(request: Request) -> Response:
         """Developer page: quick start, live console, reference. Examples use real slugs so every link works."""
         from . import api as apimod
         from .collect.news import KINDS
-        sample = None
-        for q in ("bank", "pharmacy", "restaurant", "hotel", "company"):
-            rows = db.search_page(q, per_page=1)["rows"]
-            if rows:
-                sample = rows[0]
-                break
-        if not sample:
-            for d in db.datasets():
-                rows, _n = db.entities_page(d["slug"], 0, 1)
-                if rows:
-                    sample = {"dataset": d["slug"], "slug": rows[0]["slug"], "name": rows[0]["name"]}
-                    break
+        sample = api_sample()
         sets = [d for d in db.datasets() if d["n"]]
         return render("api.html", request, sample=sample, sample_set=(sets[0]["slug"] if sets else "businesses-gh"),
                       KINDS=KINDS, version=apimod.VERSION, per_page_max=apimod.MAX_PER_PAGE, licence=apimod.LICENCE)
@@ -705,18 +742,33 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         return JSONResponse([{"slug": d["slug"], "title": d["title"], "count": d["n"], "url": f"{base}/d/{d['slug']}",
                               "json": f"{base}/d/{d['slug']}.json", "csv": f"{base}/d/{d['slug']}.csv"} for d in db.datasets()])
 
-    async def robots(request: Request) -> Response:
-        return PlainTextResponse(f"User-agent: *\nDisallow: /app\nDisallow: /search\nDisallow: /signin\nDisallow: /signup\nSitemap: {site_url(request)}/sitemap.xml\n")
+    async def csrf_endpoint(request: Request) -> Response:
+        return JSONResponse({"csrf": auth.csrf_token(request)}, headers={"Cache-Control": "private, no-store"})
 
-    async def sitemap(request: Request) -> Response:
+    async def robots(request: Request) -> Response:
+        return PlainTextResponse(f"User-agent: *\nDisallow: /app\nDisallow: /invest/inbox\nDisallow: /search\nDisallow: /signin\nDisallow: /signup\nSitemap: {site_url(request)}/sitemap.xml\n", headers={"Cache-Control": "public, max-age=3600, s-maxage=86400"})
+
+    def sitemap(request: Request) -> Response:
+        """A sitemap index: one small sitemap per page of businesses, so search engines never make the server list 280,000+ rows at once."""
         base = site_url(request)
-        urls = [base + "/"]
-        for d in db.datasets():
-            urls.append(f"{base}/d/{d['slug']}")
-            urls += [f"{base}/d/{d['slug']}/{e['slug']}" for e in db.entities(d["slug"])]
-        xml = "".join(f"<url><loc>{u}</loc></url>" for u in urls)
+        parts = [f"<sitemap><loc>{base}/sitemap/{d['slug']}.xml</loc></sitemap>" for d in db.datasets() if d["n"]]
+        body = f'<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>{base}/sitemap/main.xml</loc></sitemap>{"".join(parts)}</sitemapindex>'
+        return Response(body, media_type="application/xml", headers={"Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400"})
+
+    def sitemap_part(request: Request) -> Response:
+        base, slug = site_url(request), request.path_params["slug"]
+        if slug == "main":
+            urls = [base + p for p in ("/", "/search", "/news", "/trends", "/invest", "/invest?tab=investors", "/api", "/coverage")]
+        else:
+            d = db.dataset(slug)
+            if not d or d["status"] not in ("published", "discovered"):
+                return Response("Not found", status_code=404)
+            with db.conn() as c:
+                rows = c.execute("SELECT slug FROM entities WHERE dataset=? AND hidden=0 AND demo=0 ORDER BY slug LIMIT 50000", (slug,)).fetchall()
+            urls = [f"{base}/d/{slug}"] + [f"{base}/d/{slug}/{r[0]}" for r in rows]
+        xml = "".join(f"<url><loc>{escape(u)}</loc></url>" for u in urls)
         return Response(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{xml}</urlset>',
-                        media_type="application/xml")
+                        media_type="application/xml", headers={"Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400"})
 
     # ------------------------------------------------------------------ accounts
     async def signin(request: Request) -> Response:
@@ -1187,6 +1239,7 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         Route("/search", search), Route("/search/live/{slug}", search_live), Route("/search/run/{slug}", search_run, methods=["POST"]),
         Route("/search/source/{slug}/{source}", search_source, methods=["POST"]), Route("/search/start", search_start, methods=["POST"]), Route("/search/export/{slug}.csv", search_export),
         Route("/opportunities", opportunities), Route("/opportunities.csv", opportunities_csv), Route("/api/datasets", api_datasets),
+        *invest_web.routes(db, render, message, back, login_required, site_url, country_name),
         Route("/api", api_docs), Route("/developers", lambda r: RedirectResponse("/api", status_code=301)), *apimod.routes(db, site_url, can_view),
         Route("/signin", signin, methods=["GET", "POST"]), Route("/signup", signup, methods=["GET", "POST"]),
         Route("/signout", signout, methods=["POST"]),
@@ -1220,8 +1273,8 @@ def create_app(db: DB | None = None, run_jobs: bool | None = None) -> Starlette:
         Route("/d/{slug}/{entity}/timeline-hide/{event_id:int}", login_required(timeline_add), methods=["POST"]),
         Route("/trends", trends), Route("/api/trends", trends), Route("/news", newsfeed), Route("/api/news", newsfeed),
         Route("/d/{slug}/{entity}/community/{action}", login_required(community), methods=["POST"]),
-        Route("/robots.txt", robots), Route("/sitemap.xml", sitemap),
-        Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
+        Route("/csrf", csrf_endpoint), Route("/robots.txt", robots), Route("/sitemap.xml", sitemap), Route("/sitemap/{slug:str}.xml", sitemap_part),
+        Mount("/static", CachedStatic(directory=HERE / "static"), name="static"),
     ]
     secure = os.environ.get("SOURCEBOOK_PUBLIC_URL", "").startswith("https://")
     middleware = [Middleware(SessionMiddleware, secret_key=auth.session_secret(db), session_cookie="sourcebook",

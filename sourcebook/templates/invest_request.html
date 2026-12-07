@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}{{ r.company }} is raising {{ usd(r.amount_usd) }}{% endblock %}
+{% block description %}{{ r.headline }}{% endblock %}
+{% block main %}
+<section class="ds-head slim inv-head">
+  <div class="wrap">
+    <p class="eyebrow"><a href="/invest">Invest</a> · Business raising money</p>
+    <h1>{{ r.company }}</h1>
+    <p class="lede">{{ r.headline }}</p>
+    <div class="chips"><span class="chip">{{ LABEL[r.sector] }}</span><span class="chip">{{ LABEL[r.stage] }}</span><span class="chip">{{ r.city ~ ', ' if r.city }}{{ country_name(r.country) }}</span>
+      {% if r.entity_slug %}<a class="chip link" href="/d/{{ r.entity_dataset }}/{{ r.entity_slug }}">See its Sourcebook profile →</a>{% endif %}</div>
+    {% if r.status != 'open' %}<p class="notice warn">This listing is {{ 'waiting for moderator review' if r.status == 'review' else r.status }} and only visible to you{{ ' and moderators' if r.status != 'closed' }}.</p>{% endif %}
+  </div>
+</section>
+<section class="wrap page inv-detail">
+  <div class="inv-main">
+    <div class="card">
+      <h2>About the business</h2>
+      <p class="prose">{{ r.pitch }}</p>
+      {% if r.traction %}<h3>Traction so far</h3><p class="prose">{{ r.traction }}</p>{% endif %}
+      <h3>What the money is for</h3><p class="prose">{{ r.use_of_funds }}</p>
+    </div>
+    {% if own %}
+    <div class="card">
+      <h2>Investors who fit</h2>
+      {% if matches %}
+      <p class="muted">Ranked by how well their stated sectors, countries, stages, terms and cheque sizes fit this listing.</p>
+      <ul class="inv-matches">
+        {% for s, why, inv in matches %}{% set link = sent[inv.id] %}
+        <li>
+          <div class="score" aria-label="Fit {{ s }} out of 100">{{ s }}</div>
+          <div><a class="name" href="/invest/investor/{{ inv.id }}">{{ inv.name }}</a> <span class="muted">· {{ LABEL[inv.kind] }}</span>
+            <p>{{ inv.headline }}</p><div class="chips">{% for w in why %}<span class="chip ok">{{ w }}</span>{% endfor %}</div></div>
+          <div class="act">{% if link %}<span class="chip">{{ {'pending': 'Request sent', 'accepted': 'Connected', 'declined': 'Declined'}[link.status] }}</span>
+            {% else %}<details class="intro"><summary class="btn small primary">Ask for an introduction</summary>
+              <form method="post" action="/invest/intro" class="form"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="raise_id" value="{{ r.id }}"><input type="hidden" name="investor_id" value="{{ inv.id }}"><input type="hidden" name="next" value="/invest/raise/{{ r.id }}">
+                <label for="m{{ inv.id }}">Message</label><textarea id="m{{ inv.id }}" name="message" rows="4" maxlength="1500" required placeholder="Why you think {{ inv.name }} is a good fit, in a few lines."></textarea>
+                <button class="btn primary small">Send request</button></form></details>{% endif %}</div>
+        </li>{% endfor %}
+      </ul>
+      {% else %}<p>No investor profile fits this listing yet. New investors are matched automatically — check back, or <a href="/invest?tab=investors&sector={{ r.sector }}">browse investors in {{ LABEL[r.sector]|lower }}</a>.</p>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+  <aside class="inv-side">
+    <div class="card inv-terms">
+      <div class="inv-amt big">{{ usd(r.amount_usd) }}<span>{{ LABEL[r.instrument] }}</span></div>
+      <dl>
+        {% if r.min_ticket_usd %}<dt>Smallest investment</dt><dd>{{ usd(r.min_ticket_usd) }}</dd>{% endif %}
+        {% if r.local_amount %}<dt>In local currency</dt><dd>{{ r.local_amount }}</dd>{% endif %}
+        <dt>Stage</dt><dd>{{ LABEL[r.stage] }}</dd>
+        {% if r.founded %}<dt>Founded</dt><dd>{{ r.founded }}</dd>{% endif %}
+        {% if r.team_size %}<dt>Team</dt><dd>{{ r.team_size }} {{ 'person' if r.team_size == 1 else 'people' }}</dd>{% endif %}
+        {% if r.website %}<dt>Website</dt><dd><a href="{{ r.website }}" rel="nofollow noopener" target="_blank">{{ r.website|replace('https://','')|replace('http://','') }}</a></dd>{% endif %}
+        <dt>Listed</dt><dd>{{ fmt_date(r.created_at) }}</dd>
+      </dl>
+      {% if own %}
+        <a class="btn" href="/invest/raise/{{ r.id }}/edit">Edit listing</a>
+        <form method="post" action="/invest/raise/{{ r.id }}/status"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="{{ 'open' if r.status == 'closed' else 'closed' }}"><button class="btn ghost small">{{ 'Reopen listing' if r.status == 'closed' else 'Close listing' }}</button></form>
+      {% elif not user %}
+        <a class="btn primary" href="/signin?next=/invest/raise/{{ r.id }}">Sign in to contact this business</a>
+      {% elif my_investors %}
+        <form method="post" action="/invest/intro" class="form">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="raise_id" value="{{ r.id }}"><input type="hidden" name="next" value="/invest/raise/{{ r.id }}">
+          <label for="inv">Ask for an introduction as</label>
+          <select id="inv" name="investor_id">{% for i in my_investors %}{% set link = links[i.id] %}<option value="{{ i.id }}" {% if link %}disabled{% endif %}>{{ i.name }}{% if link %} — {{ {'pending': 'request sent', 'accepted': 'connected', 'declined': 'declined'}[link.status] }}{% endif %}</option>{% endfor %}</select>
+          <label for="msg">Message</label><textarea id="msg" name="message" rows="4" maxlength="1500" required placeholder="Who you are and what you'd like to know."></textarea>
+          <button class="btn primary">Request introduction</button>
+          <p class="fine">If {{ r.company }} accepts, you'll both see each other's email address.</p>
+        </form>
+      {% else %}
+        <p>To contact businesses, first say what you invest in. It takes two minutes and shows you every business that fits.</p>
+        <a class="btn primary" href="/invest/investor/new">Create an investor profile</a>
+      {% endif %}
+      {% if user and user.role == 'admin' and not own %}<form method="post" action="/invest/raise/{{ r.id }}/status"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="{{ 'open' if r.status in ('hidden','review') else 'hidden' }}"><button class="btn ghost small">{{ 'Restore (admin)' if r.status in ('hidden','review') else 'Hide (admin)' }}</button></form>{% endif %}
+    </div>
+    {% if user and not own %}<details class="inv-report"><summary>Report this listing</summary><form method="post" action="/invest/raise/{{ r.id }}/report" class="form"><input type="hidden" name="csrf" value="{{ csrf }}"><label for="rr">What's wrong?</label><textarea id="rr" name="reason" rows="3" maxlength="500" required placeholder="e.g. looks like a scam, impersonates a business, misleading claims"></textarea><button class="btn small">Send report</button></form></details>{% endif %}
+    {% include "_invest_notice.html" %}
+  </aside>
+</section>
+{% endblock %}

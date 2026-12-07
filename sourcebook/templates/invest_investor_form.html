@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit investor profile' if existing else 'List yourself as an investor' }}{% endblock %}
+{% macro boxes(name, options, chosen) %}<div class="inv-boxes">{% for k, l in options %}<label class="check"><input type="checkbox" name="{{ name }}" value="{{ k }}" {% if k in (chosen or []) %}checked{% endif %}> {{ l }}</label>{% endfor %}</div>{% endmacro %}
+{% block main %}
+<section class="wrap page narrow">
+  <p class="eyebrow"><a href="/invest?tab=investors">Invest</a></p>
+  <h1>{{ 'Edit your investor profile' if existing else 'List yourself as an investor' }}</h1>
+  <p class="lede">Say what you fund and Sourcebook shows you every business that fits — and shows you to them. Leave a section empty to mean “any”. Your email is only revealed after you accept an introduction.</p>
+  {% if error %}<p class="notice warn" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" class="form card inv-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <h2>Who you are</h2>
+    <label for="name">Your name, or your fund's or company's name</label><input id="name" name="name" maxlength="120" required value="{{ values.name or '' }}">
+    <div class="two">
+      <div><label for="kind">Kind of investor</label><select id="kind" name="kind" required><option value="">Choose…</option>{% for k, l in KINDS %}<option value="{{ k }}" {% if values.kind == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      <div><label for="based_in">Based in <span class="opt">optional</span></label><select id="based_in" name="based_in"><option value="">—</option>{% for code, name in COUNTRY_LIST %}<option value="{{ code }}" {% if values.based_in == code %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+    </div>
+    <label for="headline">One-line summary</label><input id="headline" name="headline" maxlength="160" required value="{{ values.headline or '' }}" placeholder="e.g. Angel backing early agritech and fintech in West Africa">
+    <label for="website">Website or LinkedIn <span class="opt">optional</span></label><input id="website" name="website" maxlength="300" value="{{ values.website or '' }}">
+    <h2>What you invest in</h2>
+    <fieldset><legend>Sectors</legend>{{ boxes('sectors', SECTORS, values.sectors) }}</fieldset>
+    <label for="countries">Countries <span class="opt">hold Ctrl / ⌘ to pick several; none = worldwide</span></label>
+    <select id="countries" name="countries" multiple size="8">{% for code, name in COUNTRY_LIST %}<option value="{{ code }}" {% if code in (values.countries or []) %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+    <fieldset><legend>Stages</legend>{{ boxes('stages', STAGES, values.stages) }}</fieldset>
+    <fieldset><legend>Terms you offer</legend>{{ boxes('instruments', INSTRUMENTS, values.instruments) }}</fieldset>
+    <div class="two">
+      <div><label for="ticket_min_usd">Smallest investment, US dollars <span class="opt">optional</span></label><input id="ticket_min_usd" name="ticket_min_usd" value="{{ values.ticket_min_usd|int if values.ticket_min_usd is number else (values.ticket_min_usd or '') }}" placeholder="e.g. 10k"></div>
+      <div><label for="ticket_max_usd">Largest investment, US dollars <span class="opt">optional</span></label><input id="ticket_max_usd" name="ticket_max_usd" value="{{ values.ticket_max_usd|int if values.ticket_max_usd is number else (values.ticket_max_usd or '') }}" placeholder="e.g. 250k"></div>
+    </div>
+    <label for="thesis">What you look for</label><textarea id="thesis" name="thesis" rows="5" maxlength="3000" required placeholder="The kind of founders, markets and business models you back, and how you help.">{{ values.thesis or '' }}</textarea>
+    <label for="portfolio">Past investments <span class="opt">optional</span></label><textarea id="portfolio" name="portfolio" rows="3" maxlength="1500">{{ values.portfolio or '' }}</textarea>
+    {% if not existing %}<label class="check"><input type="checkbox" name="confirm" value="1" required {% if values.confirm %}checked{% endif %}> This profile describes me or an organisation I'm authorised to represent, and I won't ask businesses for fees to be considered.</label>{% endif %}
+    <button class="btn primary big">{{ 'Save changes' if existing else 'Publish profile' }}</button>
+  </form>
+  {% include "_invest_notice.html" %}
+</section>
+{% endblock %}

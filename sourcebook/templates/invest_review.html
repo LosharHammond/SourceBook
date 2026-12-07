@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Reported investment listings{% endblock %}
+{% block main %}
+<section class="wrap page">
+  <h1>Reported investment listings</h1>
+  <p class="muted">Listings reported by {{ 3 }} or more members are taken down until reviewed. Open one to restore or hide it.</p>
+  <table class="table"><thead><tr><th>Listing</th><th>Kind</th><th>Reports</th><th>Status</th></tr></thead><tbody>
+  {% for r in rep.raises %}<tr><td><a class="name" href="/invest/raise/{{ r.id }}">{{ r.company }}</a></td><td>Business raising</td><td>{{ r.reports }}</td><td>{{ r.status }}</td></tr>{% endfor %}
+  {% for i in rep.investors %}<tr><td><a class="name" href="/invest/investor/{{ i.id }}">{{ i.name }}</a></td><td>Investor</td><td>{{ i.reports }}</td><td>{{ i.status }}</td></tr>{% endfor %}
+  {% if not rep.raises and not rep.investors %}<tr><td colspan="4" class="muted">Nothing reported.</td></tr>{% endif %}
+  </tbody></table>
+</section>
+{% endblock %}

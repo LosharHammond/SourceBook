@@ -156,6 +156,16 @@
     </article>
   </div>
   <aside class="side-col">
+    <div class="card inv-entity">
+      {% if raising %}
+        <p class="eyebrow">Raising investment</p>
+        {% for r in raising %}<a class="inv-entity-row" href="/invest/raise/{{ r.id }}"><strong>{{ usd(r.amount_usd) }}</strong> · {{ INVEST_LABEL[r.instrument] }} · {{ INVEST_LABEL[r.stage] }}<span>{{ r.headline }}</span></a>{% endfor %}
+      {% else %}
+        <p class="eyebrow">Investment</p>
+        <p>Run this business and looking for investment? List it and investors who fund {{ e.name }}'s kind of business will see it.</p>
+        <a class="btn small" href="/invest/raise/new?entity={{ e.id|urlencode }}">List for investment</a>
+      {% endif %}
+    </div>
     <div class="card save">
       {% if user %}
       <form method="post" action="/app/lists/save" class="form save-form">

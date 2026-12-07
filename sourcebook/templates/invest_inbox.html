@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Introductions{% endblock %}
+{% set WORD = {'pending': 'Waiting for an answer', 'accepted': 'Connected', 'declined': 'Declined'} %}
+{% block main %}
+<section class="wrap page narrow">
+  <p class="eyebrow"><a href="/invest">Invest</a></p>
+  <h1>Introductions</h1>
+  <p class="lede">When you accept a request, you and the other member can see each other's email address and take it from there.</p>
+  <h2>Received</h2>
+  {% for x in box.received %}
+  <article class="card inv-intro{{ ' pending' if x.status == 'pending' }}">
+    <p class="eyebrow">{{ ago(x.created_at) }} · {{ WORD[x.status] }}</p>
+    {% if x.direction == 'investor_to_raise' %}
+      <h3><a href="/invest/investor/{{ x.investor_id }}">{{ x.investor_name }}</a> wants to hear about <a href="/invest/raise/{{ x.raise_id }}">{{ x.company }}</a></h3>
+      <p class="muted">{{ x.investor_headline }}</p>
+    {% else %}
+      <h3><a href="/invest/raise/{{ x.raise_id }}">{{ x.company }}</a> would like an introduction to <a href="/invest/investor/{{ x.investor_id }}">{{ x.investor_name }}</a></h3>
+      <p class="muted">{{ x.raise_headline }}</p>
+    {% endif %}
+    <blockquote>{{ x.message }}</blockquote>
+    {% if x.status == 'pending' %}
+      <div class="inv-answer">
+        <form method="post" action="/invest/intro/{{ x.id }}/accept"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn primary">Accept and share emails</button></form>
+        <form method="post" action="/invest/intro/{{ x.id }}/decline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn ghost">Decline</button></form>
+      </div>
+    {% elif x.status == 'accepted' %}<p class="notice ok">Contact {{ x.from_name or 'them' }} at <a href="mailto:{{ x.from_email }}">{{ x.from_email }}</a>.</p>{% endif %}
+  </article>
+  {% else %}<p class="muted">No requests yet.</p>{% endfor %}
+  <h2>Sent</h2>
+  {% for x in box.sent %}
+  <article class="card inv-intro">
+    <p class="eyebrow">{{ ago(x.created_at) }} · {{ WORD[x.status] }}</p>
+    <h3>{% if x.direction == 'investor_to_raise' %}<a href="/invest/raise/{{ x.raise_id }}">{{ x.company }}</a> (as {{ x.investor_name }}){% else %}<a href="/invest/investor/{{ x.investor_id }}">{{ x.investor_name }}</a> (for {{ x.company }}){% endif %}</h3>
+    {% if x.status == 'accepted' %}<p class="notice ok">Accepted — contact {{ x.to_name or 'them' }} at <a href="mailto:{{ x.to_email }}">{{ x.to_email }}</a>.</p>{% endif %}
+  </article>
+  {% else %}<p class="muted">You haven't asked for any introductions yet. <a href="/invest">Browse listings</a>.</p>{% endfor %}
+  {% include "_invest_notice.html" %}
+</section>
+{% endblock %}

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit listing' if existing else 'List a business for investment' }}{% endblock %}
+{% block main %}
+<section class="wrap page narrow">
+  <p class="eyebrow"><a href="/invest">Invest</a></p>
+  <h1>{{ 'Edit your listing' if existing else 'List a business for investment' }}</h1>
+  <p class="lede">Investors whose focus fits your business will see it as a match, and you'll see them. Nothing here is shared beyond what you write; your email is only revealed to someone after you accept their introduction request.</p>
+  {% if error %}<p class="notice warn" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" class="form card inv-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if values.entity %}<input type="hidden" name="entity" value="{{ values.entity }}"><p class="notice ok">Linked to this business's Sourcebook profile.</p>{% endif %}
+    <h2>The business</h2>
+    <label for="company">Business name</label><input id="company" name="company" maxlength="120" required value="{{ values.company or '' }}">
+    <label for="headline">One-line summary</label><input id="headline" name="headline" maxlength="160" required value="{{ values.headline or '' }}" placeholder="e.g. Cold-storage hubs that cut tomato losses for farmers in northern Ghana">
+    <div class="two">
+      <div><label for="country">Country</label><select id="country" name="country" required><option value="">Choose…</option>{% for code, name in COUNTRY_LIST %}<option value="{{ code }}" {% if values.country == code %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+      <div><label for="city">Town or city <span class="opt">optional</span></label><input id="city" name="city" maxlength="80" value="{{ values.city or '' }}"></div>
+    </div>
+    <div class="two">
+      <div><label for="sector">Sector</label><select id="sector" name="sector" required><option value="">Choose…</option>{% for k, l in SECTORS %}<option value="{{ k }}" {% if values.sector == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      <div><label for="stage">Stage</label><select id="stage" name="stage" required><option value="">Choose…</option>{% for k, l in STAGES %}<option value="{{ k }}" {% if values.stage == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    </div>
+    <label for="pitch">What the business does</label><textarea id="pitch" name="pitch" rows="6" maxlength="3000" required placeholder="The problem, your product or service, your customers, how you make money.">{{ values.pitch or '' }}</textarea>
+    <label for="traction">Traction so far <span class="opt">optional</span></label><textarea id="traction" name="traction" rows="3" maxlength="1500" placeholder="Revenue, customers, growth, awards — whatever you can show.">{{ values.traction or '' }}</textarea>
+    <div class="two">
+      <div><label for="founded">Year founded <span class="opt">optional</span></label><input id="founded" name="founded" inputmode="numeric" maxlength="4" value="{{ values.founded or '' }}"></div>
+      <div><label for="team_size">Team size <span class="opt">optional</span></label><input id="team_size" name="team_size" inputmode="numeric" value="{{ values.team_size or '' }}"></div>
+    </div>
+    <label for="website">Website <span class="opt">optional</span></label><input id="website" name="website" maxlength="300" value="{{ values.website or '' }}" placeholder="example.com">
+    <h2>The investment</h2>
+    <div class="two">
+      <div><label for="amount_usd">Amount to raise, in US dollars</label><input id="amount_usd" name="amount_usd" required value="{{ values.amount_usd|int if values.amount_usd is number else (values.amount_usd or '') }}" placeholder="e.g. 250k or 1.5m"></div>
+      <div><label for="min_ticket_usd">Smallest investment you'll accept <span class="opt">optional</span></label><input id="min_ticket_usd" name="min_ticket_usd" value="{{ values.min_ticket_usd|int if values.min_ticket_usd is number else (values.min_ticket_usd or '') }}" placeholder="e.g. 25k"></div>
+    </div>
+    <label for="local_amount">Amount in your currency <span class="opt">optional, shown as written</span></label><input id="local_amount" name="local_amount" maxlength="60" value="{{ values.local_amount or '' }}" placeholder="e.g. GH₵ 3,000,000">
+    <label for="instrument">Kind of investment</label><select id="instrument" name="instrument" required><option value="">Choose…</option>{% for k, l in INSTRUMENTS %}<option value="{{ k }}" {% if values.instrument == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+    <label for="use_of_funds">What the money is for</label><textarea id="use_of_funds" name="use_of_funds" rows="3" maxlength="1200" required placeholder="e.g. two more cold rooms, a refrigerated truck, six months of salaries.">{{ values.use_of_funds or '' }}</textarea>
+    {% if not existing %}<label class="check"><input type="checkbox" name="confirm" value="1" required {% if values.confirm %}checked{% endif %}> I'm allowed to raise money for this business, what I've written is accurate, and listing it is lawful where the business and I are based.</label>{% endif %}
+    <button class="btn primary big">{{ 'Save changes' if existing else 'Publish listing' }}</button>
+  </form>
+  {% include "_invest_notice.html" %}
+</section>
+{% endblock %}

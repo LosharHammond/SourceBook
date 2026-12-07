@@ -137,6 +137,8 @@ def test_web_pages_exports_and_corrections(built):
     assert "Acme Pack" in c.get("/search?q=preforms").text
     # a correction without the form's token is refused; with it, it's queued
     assert c.post(f"/d/{slug}/acme-pack/correct", data={"kind": "change", "field": "email", "value": "x@y.test"}).status_code == 400
+    assert 'name="csrf" value=""' in prof        # shared (CDN) page: the token is fetched when the form is sent
+    prof = f'name="csrf" value="{c.get("/csrf").json()["csrf"]}"'
     r = c.post(f"/d/{slug}/acme-pack/correct", data={"csrf": csrf_of(prof), "kind": "change", "field": "email", "value": "orders@acmepack.test",
                                                      "evidence_url": "https://acmepack.test/contact"}, follow_redirects=False)
     assert r.status_code == 303 and len(db.corrections("open")) == 1
@@ -236,6 +238,7 @@ def test_workspace_flow(tmp_path, fake_sources):
         assert other.get(f"/app/lists/{lst['id']}").status_code == 404          # private to its owner
         # corrections: the page owner reviews their own page's corrections
         g_prof = guest.get(f"/d/{slug}/{eid.split(':')[1]}").text
+        g_prof = f'name="csrf" value="{guest.get("/csrf").json()["csrf"]}"'
         guest.post(f"/d/{slug}/{eid.split(':')[1]}/correct", data={"csrf": csrf_of(g_prof), "kind": "change", "field": "city", "value": "San-Pédro"})
         assert "San-Pédro" in member.get("/app/corrections").text and "San-Pédro" not in other.get("/app/corrections").text
         cid = db.corrections("open")[0]["id"]
